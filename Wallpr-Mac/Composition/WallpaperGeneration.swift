@@ -1,0 +1,87 @@
+enum WallpaperGenerationAction {
+    case newWallpaper
+    case newColors
+    case newVariation
+    case flipColors
+    case differentGenerator
+
+    var title: String {
+        switch self {
+        case .newWallpaper: "New Wallpaper"
+        case .newColors: "New Colors"
+        case .newVariation: "New Variation"
+        case .flipColors: "Flip Colors"
+        case .differentGenerator: "Same Colors, Different Generator"
+        }
+    }
+}
+
+struct ColorCompatibleGenerator: Sendable {
+    let id: String
+    let accepts: @Sendable ([GradientColor]) -> Bool
+    let generate: @Sendable (UInt64, [GradientStop]) -> GradientWallpaper
+}
+
+enum WallpaperGeneration {
+    static let generators = [
+        ColorCompatibleGenerator(id: GradientGenerator.id, accepts: { $0.count >= 2 }, generate: { seed, stops in
+            GradientGenerator.vary(stops: stops, seed: seed)
+        }),
+    ]
+
+    static func canChangeGenerator(from composition: WallpaperComposition,
+                                   using generators: [ColorCompatibleGenerator] = WallpaperGeneration.generators) -> Bool {
+        !alternatives(to: composition, in: generators).isEmpty
+    }
+
+    static func result(of action: WallpaperGenerationAction, from composition: WallpaperComposition, seed: UInt64,
+                       using generators: [ColorCompatibleGenerator] = WallpaperGeneration.generators) -> WallpaperComposition? {
+        var result = composition
+        switch action {
+        case .newWallpaper:
+            let gradient = GradientGenerator.generate(seed: seed, selection: composition.shapeSelection,
+                                                      excluding: composition.gradient.stops.map(\.color))
+            result = WallpaperComposition(gradient: gradient, shapeSelection: composition.shapeSelection,
+                                          adjustments: newAdjustments(seed: seed, preserving: composition.adjustments),
+                                          exportSize: composition.exportSize, exportFormat: composition.exportFormat)
+        case .newColors:
+            result.gradient = GradientGenerator.recolor(composition.gradient, seed: seed)
+        case .newVariation:
+            result.gradient = GradientGenerator.vary(stops: composition.gradient.stops, seed: seed,
+                                                     selection: composition.shapeSelection)
+        case .flipColors:
+            result.gradient.flipColors()
+        case .differentGenerator:
+            let candidates = alternatives(to: composition, in: generators)
+            guard !candidates.isEmpty else { return nil }
+            var random = SeededRandom(state: seed)
+            let target = candidates[random.index(count: candidates.count)]
+            let gradient = target.generate(seed, composition.gradient.stops)
+            guard gradient.stops.map(\.color) == composition.gradient.stops.map(\.color) else { return nil }
+            result = WallpaperComposition(gradient: gradient,
+                                          adjustments: newAdjustments(seed: seed, preserving: composition.adjustments),
+                                          generatorID: target.id, exportSize: composition.exportSize,
+                                          exportFormat: composition.exportFormat)
+        }
+        return result.isValid ? result : nil
+    }
+
+    private static func alternatives(to composition: WallpaperComposition,
+                                     in generators: [ColorCompatibleGenerator]) -> [ColorCompatibleGenerator] {
+        let colors = composition.gradient.stops.map(\.color)
+        return generators.filter { $0.id != composition.generatorID && $0.accepts(colors) }
+    }
+
+    private static func newAdjustments(seed: UInt64, preserving previous: WallpaperAdjustments) -> WallpaperAdjustments {
+        // Keep generated looks close to neutral so the colors and smooth ramps remain dominant.
+        var random = SeededRandom(state: seed ^ 0xD1B54A32D192ED03)
+        var adjustments = WallpaperAdjustments(brightness: Double(random.index(count: 21) - 10),
+                                               saturation: Double(random.index(count: 25) - 10),
+                                               grain: Double(random.index(count: 9)),
+                                               locks: previous.locks)
+        for adjustment in previous.locks {
+            adjustments[adjustment] = previous[adjustment]
+        }
+        return adjustments
+    }
+}

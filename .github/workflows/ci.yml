@@ -28,6 +28,9 @@ jobs:
       - name: Compare Swift import with the Python baseline
         run: bash scripts/test-history.sh
 
+      - name: Verify seeded gradient generation and rendering
+        run: bash scripts/test-gradient.sh
+
       - name: Build signed Apple silicon app
         run: |
           xcodebuild -project Wallpr-Mac.xcodeproj -scheme Wallpr \

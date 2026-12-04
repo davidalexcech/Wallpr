@@ -1,0 +1,150 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+
+enum WallpaperExportChecks {
+    static func run() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let wallpaper = WallpaperComposition(gradient: GradientWallpaper(
+            seed: 39,
+            stops: [
+                GradientStop(id: 0, color: GradientColor(hex: 0x17406C), position: 0),
+                GradientStop(id: 1, color: GradientColor(hex: 0x59ADC3), position: 1),
+            ],
+            geometry: .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5))
+        ), shapeSelection: .linear)
+        try checkFormats(wallpaper, directory: directory)
+        try await checkCancellation(wallpaper, directory: directory)
+        try await checkLargeSnapshot(wallpaper, directory: directory)
+        print("Passed sRGB PNG and JPEG, device and custom dimensions, atomic replacement, cancellation, and a 6K export during editing")
+    }
+
+    private static func checkFormats(_ composition: WallpaperComposition, directory: URL) throws {
+        let phone = WallpaperDevice.iPhone.size
+        let png = directory.appending(path: "Phone.png")
+        let pngRequest = WallpaperExportRequest(composition: composition, size: phone, format: .png)
+        try WallpaperExporter.write(pngRequest, to: WallpaperExportDestination(url: png))
+        let pngImage = try load(png, size: phone, format: .png)
+        let rendered = try GradientRenderer.image(for: composition.gradient, width: phone.width, height: phone.height)
+        let preview = try GradientRenderer.image(for: composition.gradient, width: phone.width / 2,
+                                                 height: phone.height / 2, viewport: phone)
+        let exported = try pixel(pngImage, fractionX: 0.06, fractionY: 0.71)
+        try check(exported == pixel(rendered, fractionX: 0.06, fractionY: 0.71), "PNG preserves rendered pixels")
+        let shown = try pixel(preview, fractionX: 0.06, fractionY: 0.71)
+        try check(zip(exported, shown).allSatisfy { abs(Int($0) - Int($1)) <= 2 }, "PNG matches the phone preview crop")
+
+        let custom = WallpaperSize(width: 737, height: 419)
+        let jpeg = directory.appending(path: "Custom.jpeg")
+        let jpegRequest = WallpaperExportRequest(composition: composition, size: custom, format: .jpeg)
+        let vacant = try WallpaperExportDestination(url: jpeg)
+        let original = Data("existing file".utf8)
+        try original.write(to: jpeg)
+        do {
+            try WallpaperExporter.write(jpegRequest, to: vacant)
+            throw Failure(description: "Export replaced an unconfirmed file")
+        } catch WallpaperExportError.destinationChanged {}
+        try check(Data(contentsOf: jpeg) == original, "Recoverable failure leaves the existing file intact")
+
+        let confirmed = try WallpaperExportDestination(url: jpeg)
+        try WallpaperExporter.write(jpegRequest, to: confirmed)
+        let jpegImage = try load(jpeg, size: custom, format: .jpeg)
+        let source = try GradientRenderer.image(for: composition.gradient, width: custom.width, height: custom.height)
+        let compressed = try pixel(jpegImage, fractionX: 0.37, fractionY: 0.2)
+        let uncompressed = try pixel(source, fractionX: 0.37, fractionY: 0.2)
+        try check(zip(compressed, uncompressed).allSatisfy { abs(Int($0) - Int($1)) <= 4 }, "JPEG retains the expected colors")
+
+        let changed = try WallpaperExportDestination(url: jpeg)
+        try original.write(to: jpeg, options: .atomic)
+        do {
+            try WallpaperExporter.write(jpegRequest, to: changed)
+            throw Failure(description: "Export overwrote a newly replaced file")
+        } catch WallpaperExportError.destinationChanged {}
+        try check(Data(contentsOf: jpeg) == original, "Confirmed overwrite is refused if the file changes")
+
+        let wrongExtension = directory.appending(path: "Wrong.png")
+        do {
+            try WallpaperExporter.write(jpegRequest, to: WallpaperExportDestination(url: wrongExtension))
+            throw Failure(description: "Accepted an incorrect file extension")
+        } catch WallpaperExportError.wrongExtension(.jpeg) {}
+        try check(!FileManager.default.fileExists(atPath: wrongExtension.path), "Invalid export creates no file")
+    }
+
+    @MainActor
+    private static func checkCancellation(_ composition: WallpaperComposition, directory: URL) async throws {
+        let url = directory.appending(path: "Cancelled.png")
+        let data = Data("keep this file".utf8)
+        try data.write(to: url)
+        let destination = try WallpaperExportDestination(url: url)
+        let request = WallpaperExportRequest(composition: composition,
+                                             size: WallpaperSize(width: 6144, height: 6144), format: .png)
+        let cancelled = Task { try WallpaperExporter.write(request, to: destination) }
+        cancelled.cancel()
+        do {
+            try await cancelled.value
+            throw Failure(description: "Cancelled export completed")
+        } catch is CancellationError {}
+        try check(Data(contentsOf: url) == data, "Cancellation preserves an existing destination")
+    }
+
+    @MainActor
+    private static func checkLargeSnapshot(_ composition: WallpaperComposition, directory: URL) async throws {
+        let editor = WallpaperEditor(composition: composition)
+        let url = directory.appending(path: "6K.png")
+        let destination = try WallpaperExportDestination(url: url)
+        let size = WallpaperSize(width: 6144, height: 6144)
+        let request = WallpaperExportRequest(composition: editor.composition, size: size, format: .png)
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let worker = Task.detached {
+            signal.yield(())
+            signal.finish()
+            try WallpaperExporter.write(request, to: destination)
+        }
+        for await _ in started {
+            editor.change("Recolor", undo: nil) {
+                for stop in $0.gradient.stops { $0.gradient.recolorStop(stop.id, with: GradientColor(hex: 0xFA0000)) }
+            }
+        }
+        try check(editor.composition != request.composition, "The editor changes while the worker holds its snapshot")
+        try await worker.value
+
+        let image = try load(url, size: size, format: .png)
+        let output = try pixel(image, fractionX: 0.5, fractionY: 0.5)
+        let expected = GradientRamp(stops: composition.gradient.stops).color(at: 0.5)
+        try check(abs(Int(output[0]) - Int((expected.red * 255).rounded())) <= 1 && output[2] > 100,
+                  "The 6K export retains the colors captured before the edit")
+    }
+
+    private static func load(_ url: URL, size: WallpaperSize, format: WallpaperFormat) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetType(source) == format.contentType.identifier as CFString,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw Failure(description: "Couldn’t open the exported \(format.title)")
+        }
+        try check(image.width == size.width && image.height == size.height, "Export keeps the exact pixel dimensions")
+        try check(image.colorSpace?.name == CGColorSpace.sRGB, "Export has an sRGB color profile")
+        return image
+    }
+
+    private static func pixel(_ image: CGImage, fractionX: Double, fractionY: Double) throws -> [UInt8] {
+        let rect = CGRect(x: Int(fractionX * Double(image.width)), y: Int(fractionY * Double(image.height)),
+                          width: 1, height: 1)
+        guard let pixel = image.cropping(to: rect), let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue |
+                                          CGBitmapInfo.byteOrder32Big.rawValue),
+              let data = context.data else { throw Failure(description: "Couldn’t read an image sample") }
+        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Array(UnsafeRawBufferPointer(start: data, count: 3))
+    }
+
+    private static func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
+        guard try condition() else { throw Failure(description: message) }
+    }
+
+    private struct Failure: Error, CustomStringConvertible {
+        let description: String
+    }
+}

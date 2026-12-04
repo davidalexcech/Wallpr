@@ -1,167 +1,175 @@
+import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @State private var history: LegacyHistory?
-    @State private var sourceName = ""
-    @State private var selectedID: String?
-    @State private var showingImporter = false
-    @State private var importError: String?
-
-    private var selectedEntry: LegacyHistory.Entry? {
-        history?.entries.first { $0.id == selectedID }
-    }
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.undoManager) private var undo
+    @StateObject private var editor = WallpaperEditor(drafts: .shared)
+    @StateObject private var export = WallpaperExportSession()
+    @ObservedObject private var drafts = WallpaperDrafts.shared
+    @State private var previewDevice: WallpaperDevice?
+    @State private var showsLibrary = false
+    @State private var showsSave = false
+    @State private var isSaving = false
+    @State private var savedName = ""
+    @State private var saveError: String?
 
     var body: some View {
         NavigationSplitView {
-            Group {
-                if let history, !history.entries.isEmpty {
-                    List(selection: $selectedID) {
-                        ForEach(history.entries.reversed()) { entry in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(LegacyCatalog.styles[entry.snapshot.settings.motif])
-                                    .font(.headline)
-                                Text(LegacyCatalog.palettes[entry.snapshot.settings.palette])
-                                    .foregroundStyle(.secondary)
-                                Text(entry.created.prefix(10))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 4)
-                            .tag(entry.id)
-                        }
+            List {
+                Section {
+                    Label {
+                        Text("Gradient")
+                            .foregroundStyle(appearance == .dark ? Color(white: 0.92) : Color(white: 0.15))
+                    } icon: {
+                        Image(systemName: "circle.lefthalf.filled").foregroundStyle(Color.accentColor)
                     }
-                } else {
-                    ContentUnavailableView("No Variants", systemImage: "clock")
+                    .fontWeight(.medium)
+                    .accessibilityAddTraits(.isSelected)
+                    .listRowBackground(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.accentColor.opacity(appearance == .dark ? 0.25 : 0.13))
+                            .padding(.horizontal, 4)
+                    )
+                } header: {
+                    Text("Generators")
+                        .foregroundStyle(appearance == .dark ? Color(white: 0.82) : Color(white: 0.28))
                 }
             }
-            .navigationTitle("History")
-            .navigationSplitViewColumnWidth(min: 220, ideal: 255, max: 340)
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 158, ideal: 180, max: 226)
         } detail: {
-            if let entry = selectedEntry, let history {
-                variant(entry, history: history)
-            } else if history != nil {
-                ContentUnavailableView("No Saved Variants", systemImage: "photo.on.rectangle",
-                                       description: Text("Choose another Gradient Studio history file to continue."))
-            } else {
-                ContentUnavailableView {
-                    Label("Open Gradient Studio History", systemImage: "clock.arrow.circlepath")
-                } description: {
-                    Text("Browse saved styles, palettes, and settings from Gradient Studio 1.6.")
-                } actions: {
-                    Button("Open History…") { showingImporter = true }
-                        .buttonStyle(.borderedProminent)
-                }
-            }
+            EditorCanvas(editor: editor, previewDevice: $previewDevice)
+                .frame(minWidth: 470, minHeight: 405)
+                .navigationTitle("Gradient")
         }
-        .frame(minWidth: 720, minHeight: 470)
+        .navigationSplitViewStyle(.balanced)
         .toolbar {
-            Button {
-                showingImporter = true
-            } label: {
-                Label("Open History…", systemImage: "folder")
-            }
-            .keyboardShortcut("o")
-        }
-        .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.json]) { result in
-            do {
-                let url = try result.get()
-                let hasAccess = url.startAccessingSecurityScopedResource()
-                defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
-                let loaded = try LegacyHistory.read(from: url)
-                history = loaded
-                sourceName = url.lastPathComponent
-                selectedID = loaded.entries.first { $0.id == loaded.active }?.id ?? loaded.entries.last?.id
-            } catch {
-                importError = error.localizedDescription
-            }
-        }
-        .alert("Couldn’t Open History", isPresented: Binding(
-            get: { importError != nil },
-            set: { if !$0 { importError = nil } }
-        )) {
-            Button("OK") { importError = nil }
-        } message: {
-            Text(importError ?? "")
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let history {
-                HStack {
-                    Text(sourceName)
-                    Spacer()
-                    Text("\(history.entries.count) variants")
-                    if history.skipped > 0 {
-                        Label("\(history.skipped) skipped", systemImage: "exclamationmark.triangle")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(.bar)
-            }
-        }
-    }
-
-    private func variant(_ entry: LegacyHistory.Entry, history: LegacyHistory) -> some View {
-        let snapshot = entry.snapshot
-        let settings = snapshot.settings
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(LegacyCatalog.styles[settings.motif]).font(.largeTitle.bold())
-                    Text(LegacyCatalog.palettes[settings.palette]).font(.title3)
-                    Text("\(entry.action) · \(entry.created)").foregroundStyle(.secondary)
-                }
-                GroupBox("Composition") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        LabeledContent("Seed", value: String(settings.seed))
-                        LabeledContent("Style selection", value: snapshot.auto_style ? "Automatic" : "Manual")
-                        LabeledContent("Palette selection", value: snapshot.auto_palette ? "Automatic" : "Manual")
-                        LabeledContent("Frame", value: transformLabel(settings.frame))
-                        ForEach(settings.objects, id: \.key) { edit in
-                            LabeledContent(edit.key, value: transformLabel(edit.transform))
+            ToolbarItem {
+                Menu("Preview", systemImage: previewDevice?.symbol ?? "rectangle") {
+                    Picker("Preview", selection: $previewDevice) {
+                        Text("Canvas").tag(nil as WallpaperDevice?)
+                        ForEach(WallpaperDevice.allCases) { device in
+                            Label(device.name, systemImage: device.symbol).tag(Optional(device))
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pickerStyle(.inline)
                 }
-                GroupBox("Adjustments") {
-                    VStack(spacing: 8) {
-                        adjustment("Light", settings.light, key: "light", history: history)
-                        adjustment("Monochrome", settings.mono, key: "mono", history: history)
-                        adjustment("Complexity", settings.detail, key: "detail", history: history)
-                        adjustment("Symmetry", settings.symmetry, key: "symmetry", history: history)
-                        adjustment("Grain", settings.grain, key: "grain", history: history)
-                        adjustment("Blur", settings.blur, key: "blur", history: history)
-                        LabeledContent("Planet complexity", value: String(settings.planet_detail))
-                    }
-                }
-                GroupBox("Export Settings") {
-                    VStack(spacing: 8) {
-                        LabeledContent("Size", value: "\(LegacyCatalog.sizes[snapshot.size]) · \(LegacyCatalog.dimensions[snapshot.size])")
-                        LabeledContent("Format", value: snapshot.codec)
-                    }
+                .accessibilityValue(previewDevice?.name ?? "Canvas")
+                .help("Preview the wallpaper on a device")
+            }
+
+            ToolbarItem {
+                Button("Export…", systemImage: "square.and.arrow.up", action: requestExport)
+                    .keyboardShortcut("s")
+                    .disabled(export.isBusy)
+                    .help("Export the wallpaper as an image")
+            }
+
+            ToolbarItem {
+                Menu("Library", systemImage: "square.stack") {
+                    Button("Open Library…") { showsLibrary = true }
+                    Button("Save to Library…", action: requestSave)
+                        .disabled(isSaving)
+                    Divider()
+                    Button("Legacy History…") { openWindow(id: "history") }
+                        .keyboardShortcut("o")
                 }
             }
-            .frame(maxWidth: 660, alignment: .leading)
-            .padding(28)
-            .frame(maxWidth: .infinity)
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(WallpaperGenerationAction.newWallpaper.title, systemImage: "arrow.clockwise") {
+                    editor.generate(.newWallpaper, undo: undo)
+                }
+                .keyboardShortcut("r")
+                .labelStyle(.titleAndIcon)
+                .help("Generate a new wallpaper")
+
+                Menu {
+                    generationAction(.newColors)
+                    generationAction(.newVariation)
+                    generationAction(.flipColors)
+                    Divider()
+                    let canChangeGenerator = WallpaperGeneration.canChangeGenerator(from: editor.composition)
+                    generationAction(.differentGenerator).disabled(!canChangeGenerator)
+                    if !canChangeGenerator { Text("Requires another generator") }
+                } label: {
+                    Label("More Wallpaper Actions", systemImage: "chevron.down")
+                }
+                .labelStyle(.iconOnly)
+                .menuIndicator(.hidden)
+                .help("More wallpaper actions")
+            }
+        }
+        .task { await editor.restoreDraft() }
+        .safeAreaInset(edge: .bottom, spacing: 0) { WallpaperExportStatus(session: export) }
+        .sheet(isPresented: $showsLibrary) {
+            WallpaperLibraryView { composition in
+                editor.change("Open Wallpaper", undo: undo) { $0 = composition }
+            }
+        }
+        .alert("Save to Library", isPresented: $showsSave) {
+            TextField("Wallpaper Name", text: $savedName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save", action: save)
+                .disabled(savedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("Save an editable copy of this wallpaper.")
+        }
+        .alert("Couldn’t Save Wallpaper", isPresented: Binding(
+            get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+        )) {
+            Button("OK") { saveError = nil }
+        } message: {
+            Text(saveError ?? "")
+        }
+        .alert("Couldn’t Export Wallpaper", isPresented: Binding(
+            get: { export.errorMessage != nil }, set: { if !$0 { export.errorMessage = nil } }
+        )) {
+            Button("OK") { export.errorMessage = nil }
+        } message: {
+            Text(export.errorMessage ?? "")
+        }
+        .alert("Wallpaper Autosave", isPresented: Binding(
+            get: { drafts.errorMessage != nil }, set: { if !$0 { drafts.errorMessage = nil } }
+        )) {
+            Button("OK") { drafts.errorMessage = nil }
+        } message: {
+            Text(drafts.errorMessage ?? "")
         }
     }
 
-    private func adjustment(_ title: String, _ amount: Int, key: String, history: LegacyHistory) -> some View {
-        LabeledContent(title) {
-            HStack {
-                if history.locks.contains(key) {
-                    Image(systemName: "lock.fill").accessibilityLabel("Locked")
-                }
-                Text(amount.formatted()).monospacedDigit()
+    private func generationAction(_ action: WallpaperGenerationAction) -> some View {
+        Button(action.title) { editor.generate(action, undo: undo) }
+    }
+
+    private func requestExport() {
+        export.chooseFile(for: editor.composition, from: NSApp.keyWindow) { size, format in
+            editor.change("Set Export Options", undo: undo) {
+                $0.exportSize = size
+                $0.exportFormat = format
             }
         }
     }
 
-    private func transformLabel(_ transform: LegacyHistory.Transform) -> String {
-        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...3))
-        return "X \(transform.x.formatted(format)) · Y \(transform.y.formatted(format)) · \(transform.scale.formatted(format))× · \(transform.angle.formatted(format))°"
+    private func requestSave() {
+        savedName = "\(editor.composition.gradient.geometry.shape.rawValue.capitalized) Gradient"
+        showsSave = true
+    }
+
+    private func save() {
+        let composition = editor.composition
+        let name = savedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            do {
+                try await WallpaperLibrary.shared.save(composition, named: name)
+            } catch {
+                saveError = error.localizedDescription
+            }
+        }
     }
 }
