@@ -1,34 +1,27 @@
-# Wallpr
+![An illuminated ribbon shifting from apricot and pink to violet and electric blue](docs/assets/wallpr-banner.jpg)
 
-Wallpr is a native macOS port of **Gradient Studio 1.6**, a desktop app for creating abstract and space wallpapers. The first milestone, **v0.1.0**, opens Gradient Studio history in a SwiftUI app.
+<h1 align="center">Wallpr</h1>
+<p align="center"><strong>A wallpaper studio for Mac.</strong></p>
+<p align="center">
+  <a href="https://github.com/davidalexcech/Wallpr/releases">Releases</a>
+  · <a href="CHANGELOG.md">Changelog</a>
+  · <a href="https://github.com/davidalexcech/Wallpr/actions">Builds</a>
+</p>
 
-## Open your Gradient Studio history
+Wallpr is a standalone macOS app for making abstract wallpapers. The goal is to create a composition, make it your own with color and texture, and export it at the right size for your display.
 
-1. Build and run the **Wallpr** scheme in Xcode.
-2. Select **Open History…** or press **⌘O**.
-3. Choose `history.json` in `~/Library/Application Support/Gradient Studio/`. In the file picker, press **⇧⌘G** to enter the folder.
-4. Select a variant to inspect its style, palette, settings, composition edits, and export settings.
+## The first preview
 
-To try the app without an existing library, open [the sample history](Tests/Fixtures/history.json). Wallpr reads the chosen file in place. Keep Gradient Studio for rendering, editing and exporting wallpapers during the migration.
+**Wallpr 0.1.0** lets you browse saved compositions and inspect their palettes, seeds, adjustments, and export settings. Open the [included sample](Tests/Fixtures/history.json) from **Open History…** to try it. Wallpaper generation and image export are planned for a later preview.
 
-## Build and verify
+Wallpr is built in SwiftUI. The app runs locally and reads the file you choose without modifying it.
 
-The Xcode project uses Xcode 27.2. The preview targets Apple silicon with a macOS 14 deployment target. Local checks currently run on macOS 27.2.1.
+## Releases
 
-```sh
-bash scripts/test-history.sh
-xcodebuild -project Wallpr-Mac.xcodeproj -scheme Wallpr \
-  -configuration Release -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath build CODE_SIGN_IDENTITY=- build
-```
+Each release page lists what’s new and which Macs the build targets. Under **Assets**, the macOS ZIP contains `Wallpr.app`. The matching `.sha256` file is for verifying the ZIP. GitHub Actions builds and checks the package for each version tag.
 
-The test compares Swift imports with fixtures captured from the original Python code. Wallpr itself uses Apple frameworks and builds without Python packages.
+[Visit GitHub Releases](https://github.com/davidalexcech/Wallpr/releases)
 
-## Project and releases
+## Build from source
 
-- [Migration checklist and workflow priorities](checklists/PYTHON-MIGRATION.md)
-- [Changelog](CHANGELOG.md)
-- [v0.1.0 release notes](docs/releases/v0.1.0.md)
-- [GitHub setup](checklists/GITHUB-SETUP.md) and [release checklist](checklists/RELEASE.md)
-
-GitHub Actions runs the importer tests and builds the app on pull requests and pushes to `main`. Version tags also produce a ZIP and SHA-256 checksum for release review.
+Open `Wallpr-Mac.xcodeproj` in Xcode 27.2 and run the **Wallpr** scheme. Run `bash scripts/test-history.sh` to check the history importer.
