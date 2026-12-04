@@ -1,0 +1,29 @@
+# macOS and Xcode local state
+.DS_Store
+DerivedData/
+build/
+*.xcarchive/
+*.xcresult/
+xcuserdata/
+*.xcuserstate
+.build/
+
+# Local secrets and Apple signing material
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+
+# Optional Python migration artifacts
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Local legacy archive and release output
+/Python.zip
+/dist/

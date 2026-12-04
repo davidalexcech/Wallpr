@@ -1,0 +1,51 @@
+name: Wallpr macOS CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: xcodebuild -version
+
+      - name: Compare Swift import with the Python baseline
+        run: bash scripts/test-history.sh
+
+      - name: Build signed Apple silicon app
+        run: |
+          xcodebuild -project Wallpr-Mac.xcodeproj -scheme Wallpr \
+            -configuration Release -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$RUNNER_TEMP/wallpr" CODE_SIGN_IDENTITY=- build
+
+      - name: Package tagged preview and verify checksum
+        if: github.ref_type == 'tag'
+        run: |
+          bash scripts/package-preview.sh \
+            "$RUNNER_TEMP/wallpr/Build/Products/Release/Wallpr.app" "$GITHUB_REF_NAME"
+
+      - name: Upload preview for review
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: wallpr-${{ github.ref_name }}-preview
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error

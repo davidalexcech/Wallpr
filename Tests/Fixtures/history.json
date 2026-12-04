@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "00000000000000000000000000000001",
+      "created": "2026-01-02T03:04:05.123456+00:00",
+      "snapshot": {
+        "settings": {}
+      },
+      "action": "Variant · test"
+    },
+    {
+      "key": "00000000000000000000000000000002",
+      "created": "2026-01-02T03:04:05.123456+00:00",
+      "snapshot": {
+        "settings": {
+          "seed": "-1",
+          "motif": 60,
+          "palette": 89,
+          "light": "-5",
+          "mono": 150,
+          "detail": 22.9,
+          "symmetry": true,
+          "grain": 0,
+          "blur": 6,
+          "planet_detail": 99,
+          "frame": {
+            "x": "4",
+            "y": -4,
+            "scale": 0,
+            "angle": 181
+          },
+          "objects": [
+            {
+              "key": "pole-0",
+              "transform": {
+                "x": 1
+              }
+            },
+            {
+              "key": "arc-7",
+              "transform": {
+                "y": 2
+              }
+            },
+            {
+              "key": "pole-0",
+              "transform": {
+                "scale": 2
+              }
+            },
+            {
+              "key": "paper-7",
+              "transform": {
+                "x": "nan"
+              }
+            },
+            {
+              "key": "unsupported-2",
+              "transform": {
+                "y": 2
+              }
+            }
+          ]
+        },
+        "size": 7,
+        "codec": "GIF",
+        "auto_style": false,
+        "auto_palette": []
+      }
+    },
+    {
+      "key": "00000000000000000000000000000003",
+      "created": "2026-01-02T03:04:05.123456+00:00",
+      "snapshot": {
+        "settings": {
+          "seed": "1_000_000_000_000_000_000_000",
+          "motif": 9,
+          "palette": 41
+        },
+        "size": 1,
+        "codec": "WebP"
+      }
+    },
+    {
+      "key": "00000000000000000000000000000004",
+      "created": "2026-01-02T03:04:05.123456+00:00",
+      "snapshot": {
+        "settings": {
+          "seed": 123,
+          "motif": 4,
+          "palette": 18
+        },
+        "codec": "JPEG"
+      }
+    }
+  ],
+  "active": "00000000000000000000000000000003",
+  "locks": [
+    "blur",
+    "light",
+    "light",
+    "unsupported"
+  ]
+}

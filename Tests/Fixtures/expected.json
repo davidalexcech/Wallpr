@@ -1,0 +1,268 @@
+{
+  "empty": {
+    "active": null,
+    "entries": [],
+    "locks": []
+  },
+  "hasWebP": true,
+  "history": {
+    "active": "00000000000000000000000000000003",
+    "entries": [
+      {
+        "action": "Variant · test",
+        "created": "2026-01-02T03:04:05.123456+00:00",
+        "key": "00000000000000000000000000000001",
+        "snapshot": {
+          "auto_palette": true,
+          "auto_style": true,
+          "codec": "PNG",
+          "settings": {
+            "blur": 0,
+            "detail": 38,
+            "frame": {
+              "angle": 0.0,
+              "scale": 1.0,
+              "x": 0.0,
+              "y": 0.0
+            },
+            "grain": 20,
+            "light": 16,
+            "mono": 0,
+            "motif": 0,
+            "objects": [],
+            "palette": 0,
+            "planet_detail": 38,
+            "seed": 72416,
+            "symmetry": 0
+          },
+          "size": 0
+        }
+      },
+      {
+        "action": "New Pattern",
+        "created": "2026-01-02T03:04:05.123456+00:00",
+        "key": "00000000000000000000000000000002",
+        "snapshot": {
+          "auto_palette": false,
+          "auto_style": false,
+          "codec": "PNG",
+          "settings": {
+            "blur": 6,
+            "detail": 22,
+            "frame": {
+              "angle": 180.0,
+              "scale": 0.25,
+              "x": 3.0,
+              "y": -3.0
+            },
+            "grain": 0,
+            "light": 0,
+            "mono": 100,
+            "motif": 14,
+            "objects": [
+              {
+                "key": "pole-0",
+                "transform": {
+                  "angle": 0.0,
+                  "scale": 2.0,
+                  "x": 0.0,
+                  "y": 0.0
+                }
+              },
+              {
+                "key": "arc-7",
+                "transform": {
+                  "angle": 0.0,
+                  "scale": 1.0,
+                  "x": 0.0,
+                  "y": 2.0
+                }
+              }
+            ],
+            "palette": 47,
+            "planet_detail": 99,
+            "seed": 4294967295,
+            "symmetry": 1
+          },
+          "size": 2
+        }
+      },
+      {
+        "action": "New Pattern",
+        "created": "2026-01-02T03:04:05.123456+00:00",
+        "key": "00000000000000000000000000000003",
+        "snapshot": {
+          "auto_palette": true,
+          "auto_style": true,
+          "codec": "WebP",
+          "settings": {
+            "blur": 0,
+            "detail": 38,
+            "frame": {
+              "angle": 0.0,
+              "scale": 1.0,
+              "x": 0.0,
+              "y": 0.0
+            },
+            "grain": 20,
+            "light": 16,
+            "mono": 0,
+            "motif": 9,
+            "objects": [],
+            "palette": 41,
+            "planet_detail": 38,
+            "seed": 3735027712,
+            "symmetry": 0
+          },
+          "size": 1
+        }
+      },
+      {
+        "action": "New Pattern",
+        "created": "2026-01-02T03:04:05.123456+00:00",
+        "key": "00000000000000000000000000000004",
+        "snapshot": {
+          "auto_palette": true,
+          "auto_style": true,
+          "codec": "JPEG",
+          "settings": {
+            "blur": 0,
+            "detail": 38,
+            "frame": {
+              "angle": 0.0,
+              "scale": 1.0,
+              "x": 0.0,
+              "y": 0.0
+            },
+            "grain": 20,
+            "light": 16,
+            "mono": 0,
+            "motif": 4,
+            "objects": [],
+            "palette": 18,
+            "planet_detail": 38,
+            "seed": 123,
+            "symmetry": 0
+          },
+          "size": 0
+        }
+      }
+    ],
+    "locks": [
+      "blur",
+      "light"
+    ]
+  },
+  "invalid-shape": {
+    "active": null,
+    "entries": [],
+    "locks": []
+  },
+  "malformed": {
+    "active": null,
+    "entries": [],
+    "locks": []
+  },
+  "mixed": {
+    "active": "absent",
+    "entries": [
+      {
+        "action": "New Pattern",
+        "created": "2026-01-02T03:04:05.123456+00:00",
+        "key": "00000000000000000000000000000005",
+        "snapshot": {
+          "auto_palette": true,
+          "auto_style": true,
+          "codec": "PNG",
+          "settings": {
+            "blur": 0,
+            "detail": 38,
+            "frame": {
+              "angle": 0.0,
+              "scale": 1.0,
+              "x": 0.0,
+              "y": 0.0
+            },
+            "grain": 20,
+            "light": 16,
+            "mono": 0,
+            "motif": 0,
+            "objects": [],
+            "palette": 0,
+            "planet_detail": 38,
+            "seed": 72416,
+            "symmetry": 0
+          },
+          "size": 0
+        }
+      },
+      {
+        "action": "New Pattern",
+        "created": "2026-01-02T03:04:05.123456+00:00",
+        "key": "00000000000000000000000000000009",
+        "snapshot": {
+          "auto_palette": true,
+          "auto_style": true,
+          "codec": "PNG",
+          "settings": {
+            "blur": 0,
+            "detail": 38,
+            "frame": {
+              "angle": 0.0,
+              "scale": 1.0,
+              "x": 0.0,
+              "y": 0.0
+            },
+            "grain": 20,
+            "light": 16,
+            "mono": 0,
+            "motif": 0,
+            "objects": [],
+            "palette": 0,
+            "planet_detail": 38,
+            "seed": 72416,
+            "symmetry": 0
+          },
+          "size": 0
+        }
+      }
+    ],
+    "locks": []
+  },
+  "unsupported": {
+    "active": null,
+    "entries": [
+      {
+        "action": "New Pattern",
+        "created": "2026-01-02T03:04:05.123456+00:00",
+        "key": "0000000000000000000000000000000a",
+        "snapshot": {
+          "auto_palette": true,
+          "auto_style": true,
+          "codec": "PNG",
+          "settings": {
+            "blur": 0,
+            "detail": 38,
+            "frame": {
+              "angle": 0.0,
+              "scale": 1.0,
+              "x": 0.0,
+              "y": 0.0
+            },
+            "grain": 20,
+            "light": 16,
+            "mono": 0,
+            "motif": 0,
+            "objects": [],
+            "palette": 0,
+            "planet_detail": 38,
+            "seed": 72416,
+            "symmetry": 0
+          },
+          "size": 0
+        }
+      }
+    ],
+    "locks": []
+  }
+}
