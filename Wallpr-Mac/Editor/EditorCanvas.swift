@@ -310,7 +310,13 @@ private struct CanvasHandle: View {
             .onDisappear(perform: finishDrag)
             .help(label)
             .accessibilityLabel(label)
-            .accessibilityHint("Drag or use the arrow keys to adjust the gradient.")
+            .accessibilityHint("Use the arrow keys or VoiceOver actions to move this handle.")
+            .accessibilityActions {
+                Button("Move Left") { nudge(.left) }
+                Button("Move Right") { nudge(.right) }
+                Button("Move Up") { nudge(.up) }
+                Button("Move Down") { nudge(.down) }
+            }
             .position(point)
     }
 

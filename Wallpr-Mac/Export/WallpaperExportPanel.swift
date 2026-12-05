@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import Combine
 import SwiftUI
@@ -64,6 +65,7 @@ final class WallpaperExportSession: ObservableObject {
 
     private func start(_ request: WallpaperExportRequest, url: URL) {
         isExporting = true
+        AccessibilityNotification.Announcement("Exporting wallpaper.").post()
         let worker = Task.detached(priority: .userInitiated) {
             defer { url.stopAccessingSecurityScopedResource() }
             try WallpaperExporter.write(request, to: WallpaperExportDestination(url: url))
@@ -79,8 +81,9 @@ final class WallpaperExportSession: ObservableObject {
             do {
                 try await worker.value
                 exportedURL = url
+                AccessibilityNotification.Announcement("Wallpaper exported.").post()
             } catch is CancellationError {
-                return
+                AccessibilityNotification.Announcement("Export canceled.").post()
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -164,9 +167,11 @@ private struct ExportPanelAccessory: View {
             HStack(spacing: 8) {
                 TextField("Width", text: $options.width)
                     .monospacedDigit()
+                    .accessibilityLabel("Width in pixels")
                 Text("×").accessibilityHidden(true)
                 TextField("Height", text: $options.height)
                     .monospacedDigit()
+                    .accessibilityLabel("Height in pixels")
                 Text("px").foregroundStyle(.secondary)
             }
             .textFieldStyle(.roundedBorder)
@@ -187,7 +192,7 @@ struct WallpaperExportStatus: View {
     var body: some View {
         if session.isExporting {
             HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small).accessibilityHidden(true)
                 Text(session.isCancelling ? "Cancelling export…" : "Exporting wallpaper…")
                 Spacer()
                 Button("Cancel", action: session.cancel).disabled(session.isCancelling)
