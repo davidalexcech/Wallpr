@@ -1,22 +1,22 @@
-# Repository instructions
+# Wallpr agent guide
 
-## Project settings
+Wallpr is a native wallpaper studio for Apple silicon Macs. Use `Wallpr-Mac.xcodeproj`, scheme `Wallpr`, and the macOS 14 deployment target. CI uses Xcode 27.2.
 
-- Xcode container and shared scheme — `Wallpr-Mac.xcodeproj`, `Wallpr`
-- Build destination — `platform=macOS,arch=arm64`
-- Minimum deployment target and CPU — macOS 14.0, Apple silicon for the preview
-- Sources, tests and data — `Wallpr-Mac/`, `Tests/Fixtures/`, `bash scripts/test-history.sh`. Legacy history is selected through the file picker and read in place.
-- CI runner and Xcode selection — `xcode-27`, Xcode 27.2
-- Distribution — internal ad-hoc preview. Public direct distribution requires owner approval and Developer ID notarization.
+## Start a task
 
-## Development
+1. Check `git status --short`. For “continue,” open [Next up](docs/IMPLEMENTATION-PLAN.md#next-up). For feature work, open the relevant row of the [feature map](docs/IMPLEMENTATION-PLAN.md#feature-map).
+2. Read the matching source and test. Open the [legacy reference](checklists/PYTHON-MIGRATION.md) for import or prototype research and the [release checklist](checklists/RELEASE.md) for release work.
+3. Run the affected check below. Update the [implementation checklist](docs/IMPLEMENTATION-PLAN.md#implemented) or [acceptance checklist](docs/IMPLEMENTATION-PLAN.md#acceptance-checklist) when its status changes.
 
-- Inspect the existing project and run the relevant baseline before changing it. Preserve user-facing behavior, stored data and existing public interfaces unless the task calls for a change.
-- Use the existing Swift, SwiftUI and AppKit patterns. Add dependencies, capabilities or entitlements only when required by the app. Explain any implications for signing, privacy or deployment.
-- Keep changes reviewable. Report affected files, checks run, results and remaining gaps. Share the Xcode scheme and make local and CI checks use the same container and scheme. Keep signing enabled for checks that depend on platform capabilities.
-- Keep keys, tokens, certificates, provisioning profiles, production data and local build output out of source control. Use sanitized fixtures.
+## Implementation rules
 
-## GitHub and distribution
+- Keep editing on the canvas, generators in the sidebar, and the artwork prominent. Use native macOS controls and check keyboard access and both appearances for UI changes.
+- Keep composition and rendering independent of SwiftUI. Run rendering and file work off the main actor. Cancel stale previews and snapshot exports independently.
+- Preserve saved identifiers and legacy import behavior. Use versioned data, atomic writes, and sanitized fixtures. Prefer Apple frameworks. Keep local builds, signing material, private data, and `Python.zip` out of Git.
 
-- Obtain authorization before creating a remote, pushing code, pushing a tag, uploading release assets or submitting software to Apple. Confirm the exact repository and revision for each authorized action. Default new repositories to private.
-- Prepare release notes, checksums and a draft for review. Obtain explicit owner approval for the exact tag, assets, destination and visibility before public publishing. Confirm any repository visibility change separately.
+## Checks and releases
+
+- App behavior and rendering: `bash scripts/test-gradient.sh`.
+- Legacy import: `bash scripts/test-history.sh`.
+- Signed app build: use the [build recipe](.agents/skills/macos-build-test/SKILL.md#signed-build).
+- Push the verified revision to [davidalexcech/Wallpr](https://github.com/davidalexcech/Wallpr) on `main` when authorized. Verify the tag, version, notes, and CI assets for a draft. Public publishing, Apple submission, and visibility changes each require separate authorization.

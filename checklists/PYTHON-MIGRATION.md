@@ -1,6 +1,8 @@
-# Gradient Studio 1.6 → Wallpr
+# Gradient Studio prototype reference
 
-## Legacy inventory
+Use the [Wallpr implementation plan](../docs/IMPLEMENTATION-PLAN.md) for upcoming work. This reference records prototype behavior and the import baseline.
+
+## Prototype inventory
 
 | Surface | Existing behavior and data |
 | --- | --- |
@@ -15,16 +17,7 @@
 
 Original archive SHA-256 — `244fae2c5d8047303352d48269bb2f497ffa74abb0c066e6ae3b10f6d49a23ed`.
 
-## Priority workflows
-
-| Order | Workflow | Acceptance criteria |
-| --- | --- | --- |
-| 1 | Import and inspect history | Match saved settings, IDs, ordering, active selection and locks on sanitized v1 fixtures. A repeated import preserves the source bytes. Malformed files produce an error and preserve the previous view. |
-| 2 | Generate, preview and export one Waves wallpaper | Port the seed-driven geometry, first palette ramp, and PNG export. Agree on an RGB comparison threshold using baseline fixtures at each aspect ratio. Compare dimensions, sRGB metadata, render cancellation, invalid save paths and full-resolution latency. |
-| 3 | Expand rendering, editing and randomization | Add the remaining 14 styles, 47 palettes, transforms, randomizers, blur, grain and shortcuts. Compare fixed-seed output and per-style edit targets. Record tolerance and any approved differences. |
-| 4 | Persist native variants and complete export | Compare history updates, retention, recovery after interruption, lock behavior, import on a clean install, and JPEG/WebP behavior. Confirm supported OS versions and architectures and sign off before cutover. |
-
-## v0.1.0 parity gates
+## v0.1.0 import verification
 
 - [x] Inventory workflows, formats, dependencies, background work and asset attribution.
 - [x] Capture sanitized expected output with the original Python loader. The baseline uses NumPy 2.5.5 and Pillow 13.0.0 with its WebP encoder available.
@@ -32,7 +25,6 @@ Original archive SHA-256 — `244fae2c5d8047303352d48269bb2f497ffa74abb0c066e6ae
 - [x] Compare complete, empty and mixed histories, invalid rows, active IDs, locks, duplicate IDs, defaults, bounds, transform edits, and codec fallback.
 - [x] Check native errors for bad JSON, invalid root shape, unsupported versions, missing files and the 8 MiB input limit. Python treats corrupt files and missing files as empty and ignores the version field. Wallpr surfaces errors and accepts absent version markers for older inputs.
 - [ ] Verify on the minimum supported macOS and complete a clean-install migration smoke test with a representative copied legacy profile.
-- [ ] Confirm remaining workflow parity and get owner approval before retiring Gradient Studio.
 
 ## Reproduce the baseline
 
@@ -44,4 +36,30 @@ diff -u Tests/Fixtures/expected.json /tmp/wallpr-expected.json
 bash scripts/test-history.sh
 ```
 
-To run the legacy app, extract the archive to a separate local folder, then run `bash Launch.command` from the extracted `GradientStudio` directory. Keep the legacy archive and current history available until the migration gates pass.
+To run the legacy app, extract the archive to a separate local folder, then run `bash Launch.command` from the extracted `GradientStudio` directory. Keep the local prototype archive and source history available for future fixture comparisons.
+
+## Style research for future generators
+
+This catalog records the prototype's rendering behavior for future reference. It does not schedule any generator beyond the current [implementation plan](../docs/IMPLEMENTATION-PLAN.md). All prototype styles support whole-composition editing.
+
+| Style | Visual behavior and Complexity response | Individual editing |
+| --- | --- | --- |
+| Waves | Illuminated curved folds, a soft backing layer, a secondary ridge, and fine highlight lines. Complexity progressively brings in secondary layers and lines. | — |
+| Orbits | Elliptical illuminated rims, inner and outer echoes, and fine rim accents. Complexity reveals echoes and ring detail. | — |
+| Aurora | A broad luminous sweep with secondary glows and narrow filaments. Complexity adds layered echoes and filaments. | — |
+| Prisms | A rounded angular ridge, contrasting faces, and narrow reflections. Complexity adds reflected layers and edge lines. | — |
+| Glass Arcs | Overlapping translucent lenses and ribbons with bright rims. Complexity changes their curvature, rotation, and cutouts and fades in more arcs. Test all four seeded layout families and the range from 3 to 8 active arcs. | Each visible arc |
+| Liquid Metal | Warped metallic reflections, bright glare, dark grooves, and fine specular lines. Complexity brings in secondary reflections and sharper detail. | — |
+| Liquid Ink | Pigmented ribbons bent by seeded vortices. Complexity adds and strengthens vortices, increases ribbon frequency, and introduces finer warps toward the high end. | — |
+| Planets & Stars | Procedurally shaded planets over a galactic sky with stars, rock and gas textures, and optional rings with front/back occlusion. Current Complexity controls star density. Complexity at creation or style change controls whether there are one, two, or three bodies. | Each planet or moon |
+| Starfield | A Milky Way band, dark dust lanes, clustered stars, and glows on bright stars. Complexity increases catalogue density without moving existing untransformed stars. | — |
+| Earth from Orbit | A single recognizable, textured Earth with seeded viewpoint, clouds, day/night shading, and atmospheric rim over stars. Complexity controls the star density. Confirm the Blue Marble texture's redistribution terms and carry its attribution. | Earth |
+| Light Caustics | Glowing pools and sharp refracted-light folds. Complexity adds wave interference, changes frequency, and tightens the folds. | — |
+| Dichroic Film | Curved iridescent ribbons, grazing reflections, and thin glints. Complexity increases band frequency and strengthens secondary reflections. | — |
+| Contour Landscapes | Topographic ridges, valleys, relief shading, fine contours, and stronger index lines. Complexity increases line density and terrain detail. Keep thin lines readable across preview and export. | — |
+| Layered Paper | Rounded overlapping cutouts with soft shadows and highlighted edges. Complexity changes curvature and fades in layers, from 3 to 8. | Each visible cutout |
+| Magnetic Fields | Curved field lines and glows around poles of opposite polarity. Complexity increases line frequency and adds a third pole at 41 and fourth at 70. | Each active pole |
+
+The five shared-layer styles use a base field, a secondary layer weighted by Complexity, and fine lines weighted more strongly toward the high end. For the three space styles, preserve the seeded catalogue and its density curve (72 stars at 0, 1,142 at 50, 3,600 at 100 before cropping or transforming). In Planets & Stars, a second body appears at **creation Complexity 43**, and a third is possible from **79** for eligible seeds. Later slider changes leave the bodies and their edits in place. At extreme frame scales and offsets, stars remain visible beyond the original framing.
+
+**Recorded prototype checks.** At seed 72416 and 128 × 128, all six slider endpoints produced different RGB output in each of the 15 styles. All 15 also passed exact mirroring with blur and grain at 127 × 128 and 72 × 156. Separate checks confirmed a visual response to object editing in all five editable styles, the pole boundaries (40/41 and 69/70), the 42/43 and 78/79 planet boundaries at seed 0, and a sample round trip for PNG, JPEG, and WebP. These observations establish a starting baseline. Full-size, performance, and Swift comparisons are implementation gates.

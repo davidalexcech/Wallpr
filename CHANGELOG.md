@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](docs/releases/v0.2.1.md) — Gradient Editor Update
+
+- Move color stops with the arrow keys, with finer steps when holding Option.
+- Drag color stops from their current positions and move shape handles with VoiceOver actions.
+- Hear announcements when an export starts, finishes, or is canceled.
+- Find the next task, completed features, and relevant code from the streamlined implementation plan and agent guide.
+
 ## [0.2.0](docs/releases/v0.2.0.md) — Gradient Studio Preview
 
 - Generate and edit Linear, Radial, and Angular wallpapers directly on the canvas.

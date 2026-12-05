@@ -8,20 +8,24 @@
   · <a href="https://github.com/davidalexcech/Wallpr/actions">Builds</a>
 </p>
 
-Wallpr is a standalone macOS app for making abstract wallpapers. Generate a gradient, shape it on the canvas, and export it at the right size for your display.
+Wallpr makes editable gradient wallpapers. Generate a design, adjust it on the canvas, and export it at the right size for your display.
 
 ## Gradient Studio preview
 
-**Wallpr 0.2.0** opens with an editable gradient. Try **New Wallpaper**, drag the shape handles, and use **Colors** to swap or flip the palette. The **Preview** menu shows how the wallpaper fits a MacBook Pro, iPhone, or iPad. Use **Export…** (⌘S) for PNG or JPEG and **Save to Library…** for an editable copy.
+The current source builds [Wallpr 0.2.1](docs/releases/v0.2.1.md).
 
-Wallpr runs locally. **Library → Legacy History…** opens the [included sample](Tests/Fixtures/history.json) or a history file from the earlier Gradient Studio prototype in a read-only browser.
+1. Choose **New Wallpaper** (⌘R). Use **Edit Shape**, **Colors**, and **Look** to make it your own.
+2. Open **Preview** to check the crop on a MacBook Pro, iPhone, or iPad. Choose **Use This Size** to carry the device size into export.
+3. Choose **Export…** (⌘S) for PNG or JPEG, or **Library → Save to Library…** for an editable copy.
 
-## Releases
+Wallpr runs locally and restores the active wallpaper when it reopens. **Library → Legacy History…** opens the [sample history](Tests/Fixtures/history.json) or a compatible prototype history for browsing.
 
-Each release page lists what’s new and which Macs the build targets. Under **Assets**, the macOS ZIP contains `Wallpr.app`. The matching `.sha256` file is for verifying the ZIP. GitHub Actions builds and checks the package for each version tag.
+## Download and compatibility
 
-[Visit GitHub Releases](https://github.com/davidalexcech/Wallpr/releases)
+The preview targets Apple silicon Macs running macOS 14 or later. Each release describes its verification and signing status. The macOS app comes in a ZIP with a matching SHA-256 checksum. [GitHub Releases](https://github.com/davidalexcech/Wallpr/releases)
 
-## Build from source
+## Project documentation
 
-Open `Wallpr-Mac.xcodeproj` in Xcode 27.2 and run the **Wallpr** scheme. Run `bash scripts/test-gradient.sh` for generation, editing, export, and library checks and `bash scripts/test-history.sh` for the legacy importer.
+The [implementation plan](docs/IMPLEMENTATION-PLAN.md) tracks completed features, acceptance checks, and the next task. The [agent guide](AGENTS.md) points to the relevant source and checks. The [release checklist](checklists/RELEASE.md) covers packaging and distribution.
+
+To build from source, open `Wallpr-Mac.xcodeproj` in Xcode 27.2 and run the **Wallpr** scheme. [Build and test commands](.agents/skills/macos-build-test/SKILL.md)
