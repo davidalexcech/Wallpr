@@ -26,6 +26,6 @@ The preview targets Apple silicon Macs running macOS 14 or later. Each release d
 
 ## Project documentation
 
-The [implementation plan](docs/IMPLEMENTATION-PLAN.md) tracks completed features, acceptance checks, and the next task. The [agent guide](AGENTS.md) points to the relevant source and checks. The [release checklist](checklists/RELEASE.md) covers packaging and distribution.
-
-To build from source, open `Wallpr-Mac.xcodeproj` in Xcode 27.2 and run the **Wallpr** scheme. [Build and test commands](.agents/skills/macos-build-test/SKILL.md)
+- Navigate the source and understand state, rendering, storage, and export. [Code guide](docs/ARCHITECTURE.md)
+- See what’s implemented, what still needs checking, and what comes next. [Implementation plan](docs/IMPLEMENTATION-PLAN.md)
+- Build, test, or prepare a release. [Build recipe](.agents/skills/macos-build-test/SKILL.md) · [Release checklist](checklists/RELEASE.md)

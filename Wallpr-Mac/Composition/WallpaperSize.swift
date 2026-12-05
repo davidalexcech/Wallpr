@@ -23,6 +23,8 @@ struct WallpaperSize: Codable, Equatable, Sendable {
     var cropsCanvas: Bool { canvasCrop.width < 1 || canvasCrop.height < 1 }
 }
 
+/// Viewports use the native resolutions of the [14-inch MacBook Pro (M4)](https://support.apple.com/en-asia/121552),
+/// [iPhone 16 Pro](https://support.apple.com/en-us/121031), and [11-inch iPad Air (M4)](https://support.apple.com/en-us/126471).
 enum WallpaperDevice: String, CaseIterable, Identifiable, Sendable {
     case mac
     case iPhone

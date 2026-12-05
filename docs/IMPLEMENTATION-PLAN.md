@@ -20,51 +20,10 @@
 - [x] Exercise fixed seeds, stop and palette editing, generation actions, locks, undo and redo, and persistence with automated tests.
 - [x] Compare device crops with matching full-size renders and review seed batches at Mac, phone, and tablet proportions.
 - [x] Verify PNG/JPEG profiles and dimensions, cancellation, unchanged files after a failed overwrite, and a 6K export during editing.
-- [x] Build locally on Apple silicon and verify the [0.2.0 tagged CI package](https://github.com/davidalexcech/Wallpr/actions/runs/47434686018).
+- [x] Build locally on Apple silicon and verify the [0.2.1 tagged CI package](https://github.com/davidalexcech/Wallpr/actions/runs/47517696061).
 - [ ] In the live app, verify keyboard focus and fine stop movement, VoiceOver actions and export announcements, and the native Save panel through save, cancellation, and overwrite confirmation.
 - [ ] On macOS 14, launch from a clean install. Edit all three shapes with palette presets and custom colors, save a library copy, and continue editing after relaunch.
 
-## Feature map
+## Deferred
 
-| Area | Start with | More detail |
-| --- | --- | --- |
-| Gradient and color | [Gradient](../Wallpr-Mac/Gradient/) | [Palettes](#palettes) |
-| Canvas, controls, and undo | [Editor](../Wallpr-Mac/Editor/) | [Acceptance checklist](#acceptance-checklist) |
-| Generation actions | [WallpaperGeneration.swift](../Wallpr-Mac/Composition/WallpaperGeneration.swift) | [Action behavior](#action-behavior) |
-| Previews and output size | [WallpaperSize.swift](../Wallpr-Mac/Composition/WallpaperSize.swift) | [Device sizes](#device-sizes) |
-| Export | [Export](../Wallpr-Mac/Export/) | [Export contract](#export-contract) |
-| Library and legacy import | [Library](../Wallpr-Mac/Library/) | [Legacy reference](../checklists/PYTHON-MIGRATION.md) |
-
-## Action behavior
-
-| Action | Result |
-| --- | --- |
-| **New Wallpaper** (⌘R) | Rolls a new palette, arrangement, and unlocked Look values. Keeps a fixed shape selection, locks, and export preferences. |
-| **New Colors** | Samples a compatible palette to the current stop count. Keeps shape, positions, and Look values. |
-| **New Variation** | Changes the seed, geometry, and spacing while keeping the exact colors and their order. Random mode can choose another shape. |
-| **Flip Colors** | Reverses the color order at the existing stop positions. |
-| **Same Colors, Different Generator** | Becomes available when a compatible second generator ships. Keeps the swatches and their order, supported locks, and export preferences. |
-
-## Palettes
-
-- **Tonal** — Silver, Blue, Amber
-- **Contrasting pairs** — Blue & Orange, Violet & Yellow, Turquoise & Coral, Green & Magenta
-- **Split complements** — Twilight, Green Tea
-- **Four colors** — Fire & Ice, Galactic Dust
-- **Added pairs** — Mulberry & Lime (`#5A2287` → `#B8E45C`), Rosewood & Mint (`#8A3A65` → `#97E8CA`)
-
-Presets copy colors into editable stops. Keep the original palette IDs for legacy history. Review thumbnails and full-size ramps when changing the collection.
-
-## Device sizes
-
-| Device | Width × height |
-| --- | --- |
-| 14-inch MacBook Pro (M4) | 3024 × 1964 [Apple specifications](https://support.apple.com/en-asia/121552) |
-| iPhone 16 Pro | 1206 × 2622 [Apple specifications](https://support.apple.com/en-us/121031) |
-| 11-inch iPad Air (M4) | 1640 × 2360 or 2360 × 1640 [Apple specifications](https://support.apple.com/en-us/126471) |
-
-Previews and exports share the same center crop and rendering path. Device frames and guides belong to the editor view.
-
-## Export contract
-
-Keep the native Save panel, sRGB PNG/JPEG, device and square presets, and custom dimensions up to 8192 pixels per side. Export reads an immutable composition snapshot. Lossless WebP is optional once an encoder passes verification.
+Evaluate lossless WebP when an encoder passes verification. [Code guide](ARCHITECTURE.md)

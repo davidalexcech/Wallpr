@@ -4,9 +4,9 @@ Wallpr is a native wallpaper studio for Apple silicon Macs. Use `Wallpr-Mac.xcod
 
 ## Start a task
 
-1. Check `git status --short`. For “continue,” open [Next up](docs/IMPLEMENTATION-PLAN.md#next-up). For feature work, open the relevant row of the [feature map](docs/IMPLEMENTATION-PLAN.md#feature-map).
-2. Read the matching source and test. Open the [legacy reference](checklists/PYTHON-MIGRATION.md) for import or prototype research and the [release checklist](checklists/RELEASE.md) for release work.
-3. Run the affected check below. Update the [implementation checklist](docs/IMPLEMENTATION-PLAN.md#implemented) or [acceptance checklist](docs/IMPLEMENTATION-PLAN.md#acceptance-checklist) when its status changes.
+1. Check `git status --short`. For “continue,” open [Next up](docs/IMPLEMENTATION-PLAN.md#next-up).
+2. Use the matching row of [Find the code](docs/ARCHITECTURE.md#find-the-code) to locate the source and tests. Consult the [legacy reference](checklists/PYTHON-MIGRATION.md) for prototype work and the [release checklist](checklists/RELEASE.md) for releases.
+3. Run the affected check. Update the [plan](docs/IMPLEMENTATION-PLAN.md) when implementation or acceptance status changes.
 
 ## Implementation rules
 

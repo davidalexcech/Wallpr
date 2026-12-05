@@ -5,6 +5,7 @@ struct GradientRamp {
     private let colors: [SIMD3<Double>]
     private let slopes: [SIMD3<Double>]
 
+    /// Takes stops sorted by position. The last stop at a shared position sets the boundary color.
     init(stops: [GradientStop]) {
         self.stops = stops
         let colors = stops.map { stop in

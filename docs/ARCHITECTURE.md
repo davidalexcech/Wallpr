@@ -1,0 +1,39 @@
+# Wallpr code guide
+
+[WallprApp](../Wallpr-Mac/WallprApp.swift) opens the editor and the read-only legacy history browser as separate windows.
+
+## Find the code
+
+| Task | Entry point | Regression checks |
+| --- | --- | --- |
+| Window, toolbar, and canvas | [ContentView](../Wallpr-Mac/ContentView.swift) → [EditorCanvas](../Wallpr-Mac/Editor/EditorCanvas.swift) | [WallpaperEditing](../Tests/WallpaperEditing.swift) and the [hands-on checks](IMPLEMENTATION-PLAN.md#acceptance-checklist) |
+| State, undo, and generation | [WallpaperEditor](../Wallpr-Mac/Editor/WallpaperEditor.swift) → [WallpaperGeneration](../Wallpr-Mac/Composition/WallpaperGeneration.swift) | [WallpaperEditing](../Tests/WallpaperEditing.swift) |
+| Gradient pixels and device previews | [GradientRenderer](../Wallpr-Mac/Gradient/GradientRenderer.swift) and [WallpaperSize](../Wallpr-Mac/Composition/WallpaperSize.swift) | [GradientGeneration](../Tests/GradientGeneration.swift) |
+| Export | [WallpaperExportSession and save panel](../Wallpr-Mac/Export/WallpaperExportPanel.swift) → [WallpaperExporter](../Wallpr-Mac/Export/WallpaperExporter.swift) | [WallpaperExportChecks](../Tests/WallpaperExportChecks.swift) |
+| Saved wallpapers and legacy history | [WallpaperLibrary](../Wallpr-Mac/Library/WallpaperLibrary.swift) and [LegacyHistory](../Wallpr-Mac/LegacyHistory.swift) | [WallpaperEditing](../Tests/WallpaperEditing.swift) and [HistoryParity](../Tests/HistoryParity.swift) |
+
+## State and edits
+
+Each editor window owns a main-actor `WallpaperEditor`. Route edits through `change` for validation, undo, and autosave. Pair `beginInteraction` with `endInteraction` on completion, cancellation, and view removal. A drag updates the live preview and registers one undo snapshot when it ends.
+
+[WallpaperComposition](../Wallpr-Mac/Composition/WallpaperComposition.swift) stores resolved geometry and ordered color stops alongside the seed. Undo, library opens, and relaunch restore these values directly. Preserve stop IDs when moving or recoloring a stop. A [preset](../Wallpr-Mac/Gradient/GradientPalette.swift) copies its swatches into editable stops.
+
+**New Colors** keeps stop positions and geometry. **New Variation** keeps exact colors in order. **New Wallpaper** keeps a fixed shape selection, locked Look values, and export settings. `checkGenerationActions` covers these boundaries.
+
+## Rendering and export
+
+Geometry uses coordinates measured from the top left of the reference canvas. A viewport selects a centered crop. The raster width and height control sampling resolution independently of the crop, so a low-resolution preview and its full-size export use the same framing.
+
+[GradientPreview](../Wallpr-Mac/Gradient/GradientPreview.swift) keys its background task on the render request, cancels superseded work, and checks cancellation before applying the image. Keep device frames and shape handles in the SwiftUI view layer. Preserve the shared renderer for previews, thumbnails, and export.
+
+Export captures the composition when it opens the Save panel. The chosen size and format complete that request. The worker writes to a staging directory on the destination volume, checks cancellation before installation, and installs the completed image with an atomic rename. Creation at a new path uses an exclusive rename to protect a destination that appears during export.
+
+## Saved data
+
+The library actor serializes file work within the app. It writes versioned JSON under the sandbox’s Application Support folder. `wallpaper-library.json` holds named snapshots and `active-wallpaper.json` holds the latest draft. [WallpaperDrafts](../Wallpr-Mac/Library/WallpaperDrafts.swift) coalesces rapid saves, and the app delegate drains pending writes on normal quit.
+
+Keep old field defaults and version checks when changing the schema. Prototype history has a separate read-only decoder and retains its original catalog indices. [Legacy data and fixtures](../checklists/PYTHON-MIGRATION.md#reproduce-the-baseline)
+
+## Adding a generator
+
+Gradient currently supplies the concrete payload in `WallpaperComposition` and the generation catalog. Extend the payload, decoder, and renderer together when introducing another generator. Exercise it through the sidebar, shared generation actions, save and reopen, preview, and export. Use fixtures to check old archives and color compatibility.

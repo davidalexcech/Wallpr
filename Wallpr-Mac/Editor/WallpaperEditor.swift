@@ -51,6 +51,7 @@ final class WallpaperEditor: ObservableObject {
         if !isEditing { drafts?.save(composition) }
     }
 
+    /// Groups live updates until `endInteraction` records the undo snapshot and schedules autosave.
     func beginInteraction(_ action: String) {
         guard interaction == nil else { return }
         interaction = Interaction(action: action, start: composition)

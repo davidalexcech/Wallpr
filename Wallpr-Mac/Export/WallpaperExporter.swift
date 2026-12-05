@@ -52,7 +52,7 @@ struct WallpaperExportDestination: Sendable {
         original = try Self.identity(at: url)
     }
 
-    // Replace a confirmed file atomically. For a new name, fail if anything has appeared there.
+    // Check the recorded identity before the atomic rename. Use exclusive creation for a new path.
     func install(_ staged: URL) throws {
         guard try Self.identity(at: url) == original else { throw WallpaperExportError.destinationChanged }
         let status = staged.withUnsafeFileSystemRepresentation { source in

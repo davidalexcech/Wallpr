@@ -15,6 +15,7 @@ struct GradientPalette: Identifiable {
         }
     }
 
+    // Keep a legacy preset's ID aligned with its index in LegacyCatalog.
     static let starter: [Self] = [
         .init(17, "Silver", [0x272C31, 0xC7CFD7]),
         .init(1, "Blue", [0x082C50, 0xAFD1F8]),

@@ -7,6 +7,8 @@ enum GradientRenderer {
         case imageCreationFailed
     }
 
+    /// Rasterizes the viewport's center crop at the requested pixel resolution.
+    /// Keep the viewport fixed when rendering a smaller preview of the same output.
     static func image(for wallpaper: GradientWallpaper, width: Int, height: Int,
                       framing: ArtworkTransform = ArtworkTransform(),
                       adjustments: WallpaperAdjustments = WallpaperAdjustments(),
