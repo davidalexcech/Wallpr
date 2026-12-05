@@ -19,19 +19,9 @@ struct ContentView: View {
         NavigationSplitView {
             List {
                 Section {
-                    Label {
-                        Text("Gradient")
-                            .foregroundStyle(appearance == .dark ? Color(white: 0.92) : Color(white: 0.15))
-                    } icon: {
-                        Image(systemName: "circle.lefthalf.filled").foregroundStyle(Color.accentColor)
-                    }
-                    .fontWeight(.medium)
-                    .accessibilityAddTraits(.isSelected)
-                    .listRowBackground(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color.accentColor.opacity(appearance == .dark ? 0.25 : 0.13))
-                            .padding(.horizontal, 4)
-                    )
+                    generatorRow(GradientGenerator.id, symbol: "circle.lefthalf.filled")
+                    generatorRow(WallpaperGeneration.wavesID, symbol: "water.waves")
+                    generatorRow(WallpaperGeneration.contoursID, symbol: "mountain.2")
                 } header: {
                     Text("Generators")
                         .foregroundStyle(appearance == .dark ? Color(white: 0.82) : Color(white: 0.28))
@@ -41,8 +31,8 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 158, ideal: 180, max: 226)
         } detail: {
             EditorCanvas(editor: editor, previewDevice: $previewDevice)
-                .frame(minWidth: 470, minHeight: 405)
-                .navigationTitle("Gradient")
+                .frame(minWidth: 780, minHeight: 405)
+                .navigationTitle(WallpaperGeneration.name(for: editor.composition.generatorID))
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar {
@@ -102,11 +92,22 @@ struct ContentView: View {
                 .help("More wallpaper actions")
             }
         }
-        .task { await editor.restoreDraft() }
+        .task {
+            await editor.restoreDraft()
+            if editor.composition.adjustments.tone == nil {
+                editor.change("Set Tone", undo: nil) {
+                    $0.adjustments.tone = $0.adjustments.brightness < 0 ? .dark : .light
+                }
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { WallpaperExportStatus(session: export) }
         .sheet(isPresented: $showsLibrary) {
             WallpaperLibraryView { composition in
-                editor.change("Open Wallpaper", undo: undo) { $0 = composition }
+                var selected = composition
+                if selected.adjustments.tone == nil {
+                    selected.adjustments.tone = selected.adjustments.brightness < 0 ? .dark : .light
+                }
+                editor.change("Open Wallpaper", undo: undo) { $0 = selected }
             }
         }
         .alert("Save to Library", isPresented: $showsSave) {
@@ -140,6 +141,27 @@ struct ContentView: View {
         }
     }
 
+    private func generatorRow(_ id: String, symbol: String) -> some View {
+        let selected = editor.composition.generatorID == id
+        return Button {
+            guard let result = WallpaperGeneration.switching(editor.composition, to: id, seed: UInt64.random(in: .min ... .max)) else { return }
+            editor.change("Change Generator", undo: undo) { $0 = result }
+        } label: {
+            Label(WallpaperGeneration.name(for: id), systemImage: symbol)
+                .foregroundStyle(appearance == .dark ? Color(white: 0.92) : Color(white: 0.15))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fontWeight(.medium)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(selected ? Color.accentColor.opacity(appearance == .dark ? 0.25 : 0.13) : Color.clear)
+                .padding(.horizontal, 4)
+        )
+    }
+
     private func generationAction(_ action: WallpaperGenerationAction) -> some View {
         Button(action.title) { editor.generate(action, undo: undo) }
     }
@@ -154,7 +176,7 @@ struct ContentView: View {
     }
 
     private func requestSave() {
-        savedName = "\(editor.composition.gradient.geometry.shape.rawValue.capitalized) Gradient"
+        savedName = "\(editor.composition.gradient.geometry.shape.rawValue.capitalized) \(WallpaperGeneration.name(for: editor.composition.generatorID))"
         showsSave = true
     }
 

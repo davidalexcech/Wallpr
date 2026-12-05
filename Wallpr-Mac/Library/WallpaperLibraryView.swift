@@ -1,15 +1,54 @@
 import SwiftUI
 
 struct WallpaperLibraryView: View {
+    private enum SortOrder: String, CaseIterable {
+        case newest = "Newest First"
+        case oldest = "Oldest First"
+        case name = "Name"
+    }
+    private enum ShapeFilter: String, CaseIterable {
+        case all = "All Shapes"
+        case linear = "Linear"
+        case radial = "Radial"
+        case angular = "Angular"
+    }
     let onOpen: (WallpaperComposition) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [SavedWallpaper]?
     @State private var selected: SavedWallpaper.ID?
     @State private var loadError: String?
+    @State private var search = ""
+    @State private var sortOrder: SortOrder = .newest
+    @State private var shapeFilter: ShapeFilter = .all
+    @State private var renameTarget: SavedWallpaper?
+    @State private var renameText = ""
+    @State private var deleteTarget: SavedWallpaper?
+    @State private var operationError: String?
+    @State private var isWorking = false
 
     private var selectedEntry: SavedWallpaper? {
-        entries?.first { $0.id == selected }
+        filteredEntries.first { $0.id == selected }
+    }
+
+    private var filteredEntries: [SavedWallpaper] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = (entries ?? []).filter {
+            (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) &&
+            (shapeFilter == .all || $0.composition.gradient.geometry.shape.rawValue == shapeFilter.rawValue.lowercased())
+        }
+        return matches.sorted { left, right in
+            switch sortOrder {
+            case .newest:
+                if left.savedAt != right.savedAt { return left.savedAt > right.savedAt }
+            case .oldest:
+                if left.savedAt != right.savedAt { return left.savedAt < right.savedAt }
+            case .name:
+                let comparison = left.name.localizedStandardCompare(right.name)
+                if comparison != .orderedSame { return comparison == .orderedAscending }
+            }
+            return left.id.uuidString < right.id.uuidString
+        }
     }
 
     var body: some View {
@@ -23,7 +62,31 @@ struct WallpaperLibraryView: View {
                         ContentUnavailableView("No Saved Wallpapers", systemImage: "square.stack",
                                                description: Text("Use Save to Library to keep an editable wallpaper."))
                     } else {
-                        List(entries, selection: $selected) { entry in
+                        VStack(spacing: 0) {
+                        HStack {
+                            TextField("Search wallpapers", text: $search)
+                                .textFieldStyle(.roundedBorder)
+                            Picker("Shape", selection: $shapeFilter) {
+                                ForEach(ShapeFilter.allCases, id: \.self) { filter in
+                                    Text(filter.rawValue).tag(filter)
+                                }
+                            }
+                            .labelsHidden()
+                            .accessibilityLabel("Filter by shape")
+                            .fixedSize()
+                            Picker("Sort", selection: $sortOrder) {
+                                ForEach(SortOrder.allCases, id: \.self) { order in
+                                    Text(order.rawValue).tag(order)
+                                }
+                            }
+                            .fixedSize()
+                        }
+                        .padding(12)
+                        if filteredEntries.isEmpty {
+                            ContentUnavailableView("No Matching Wallpapers", systemImage: "magnifyingglass",
+                                                   description: Text("Try a different search or shape."))
+                        } else {
+                        List(filteredEntries, selection: $selected) { entry in
                             HStack(spacing: 10) {
                                 GradientPreview(composition: entry.composition, isEditing: false,
                                                 viewport: entry.composition.exportSize, isThumbnail: true)
@@ -33,7 +96,7 @@ struct WallpaperLibraryView: View {
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading) {
                                     Text(entry.name)
-                                    Text(entry.composition.gradient.geometry.shape.rawValue.capitalized)
+                                    Text("\(WallpaperGeneration.name(for: entry.composition.generatorID)) · \(entry.composition.gradient.geometry.shape.rawValue.capitalized)")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -47,6 +110,8 @@ struct WallpaperLibraryView: View {
                         }
                         .listStyle(.inset)
                         .accessibilityLabel("Saved Wallpapers")
+                        }
+                        }
                     }
                 } else {
                     ProgressView().accessibilityLabel("Loading library")
@@ -57,6 +122,19 @@ struct WallpaperLibraryView: View {
             HStack {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                Button("Rename…") {
+                    if let selectedEntry {
+                        renameText = selectedEntry.name
+                        renameTarget = selectedEntry
+                    }
+                }
+                .disabled(selectedEntry == nil || isWorking)
+                Button("Duplicate") {
+                    if let selectedEntry { duplicate(selectedEntry.id) }
+                }
+                .disabled(selectedEntry == nil || isWorking)
+                Button("Delete…", role: .destructive) { deleteTarget = selectedEntry }
+                    .disabled(selectedEntry == nil || isWorking)
                 Spacer()
                 Button("Open") {
                     if let selectedEntry {
@@ -65,11 +143,11 @@ struct WallpaperLibraryView: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(selectedEntry == nil)
+                .disabled(selectedEntry == nil || isWorking)
             }
             .padding(14)
         }
-        .frame(width: 520, height: 360)
+        .frame(width: 640, height: 380)
         .task {
             do {
                 entries = try await WallpaperLibrary.shared.entries()
@@ -78,5 +156,58 @@ struct WallpaperLibraryView: View {
             }
         }
         .accessibilityLabel("Wallpaper Library")
+        .alert("Rename Wallpaper", isPresented: Binding(
+            get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }
+        ), presenting: renameTarget) { item in
+            TextField("Wallpaper Name", text: $renameText)
+            Button("Cancel", role: .cancel) { renameTarget = nil }
+            Button("Rename") { rename(item.id, to: renameText) }
+                .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert("Delete Wallpaper?", isPresented: Binding(
+            get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }
+        ), presenting: deleteTarget) { item in
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+            Button("Delete", role: .destructive) { delete(item.id) }
+        } message: { item in
+            Text("Delete “\(item.name)” from your library? This cannot be undone.")
+        }
+        .alert("Couldn’t Update Library", isPresented: Binding(
+            get: { operationError != nil }, set: { if !$0 { operationError = nil } }
+        )) {
+            Button("OK") { operationError = nil }
+        } message: { Text(operationError ?? "") }
+    }
+
+    private func rename(_ id: UUID, to name: String) {
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do { entries = try await WallpaperLibrary.shared.rename(id, to: name) }
+            catch { operationError = error.localizedDescription }
+        }
+    }
+
+    private func delete(_ id: UUID) {
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                entries = try await WallpaperLibrary.shared.delete(id)
+                if selected == id { selected = nil }
+            } catch { operationError = error.localizedDescription }
+        }
+    }
+
+    private func duplicate(_ id: UUID) {
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                let result = try await WallpaperLibrary.shared.duplicate(id)
+                entries = result.entries
+                selected = result.id
+            } catch { operationError = error.localizedDescription }
+        }
     }
 }

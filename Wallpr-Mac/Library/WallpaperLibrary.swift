@@ -13,11 +13,15 @@ actor WallpaperLibrary {
     enum LibraryError: LocalizedError {
         case unsupportedVersion(Int)
         case invalidComposition
+        case invalidName
+        case entryNotFound
 
         var errorDescription: String? {
             switch self {
             case let .unsupportedVersion(version): "Wallpr can’t open library version \(version)."
             case .invalidComposition: "The library contains invalid wallpaper settings."
+            case .invalidName: "Enter a name for the wallpaper."
+            case .entryNotFound: "This wallpaper is no longer in the library."
             }
         }
     }
@@ -27,11 +31,21 @@ actor WallpaperLibrary {
     private struct Archive: Codable {
         var version = 1
         var entries: [SavedWallpaper] = []
+
+        init(entries: [SavedWallpaper]) {
+            self.entries = entries
+            version = entries.map { WallpaperLibrary.archiveVersion(for: $0.composition) }.max() ?? 1
+        }
     }
 
     private struct Draft: Codable {
         var version = 1
         let composition: WallpaperComposition
+
+        init(composition: WallpaperComposition) {
+            self.composition = composition
+            version = WallpaperLibrary.archiveVersion(for: composition)
+        }
     }
 
     private let directory: URL
@@ -53,9 +67,50 @@ actor WallpaperLibrary {
 
     func save(_ composition: WallpaperComposition, named name: String) throws {
         guard composition.isValid else { throw LibraryError.invalidComposition }
+        let name = try validatedName(name)
         var entries = try entries()
         entries.insert(SavedWallpaper(id: UUID(), name: name, savedAt: .now, composition: composition), at: 0)
         try write(Archive(entries: entries), to: file)
+    }
+
+    func rename(_ id: UUID, to name: String) throws -> [SavedWallpaper] {
+        let name = try validatedName(name)
+        var items = try entries()
+        guard let index = items.firstIndex(where: { $0.id == id }) else { throw LibraryError.entryNotFound }
+        let item = items[index]
+        items[index] = SavedWallpaper(id: item.id, name: name, savedAt: item.savedAt, composition: item.composition)
+        try write(Archive(entries: items), to: file)
+        return items
+    }
+
+    func delete(_ id: UUID) throws -> [SavedWallpaper] {
+        var items = try entries()
+        guard let index = items.firstIndex(where: { $0.id == id }) else { throw LibraryError.entryNotFound }
+        items.remove(at: index)
+        try write(Archive(entries: items), to: file)
+        return items
+    }
+
+    func duplicate(_ id: UUID) throws -> (entries: [SavedWallpaper], id: UUID) {
+        var items = try entries()
+        guard let original = items.first(where: { $0.id == id }) else { throw LibraryError.entryNotFound }
+        let base = "\(original.name) Copy"
+        var name = base
+        var suffix = 2
+        while items.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+            name = "\(base) \(suffix)"
+            suffix += 1
+        }
+        let copy = SavedWallpaper(id: UUID(), name: name, savedAt: .now, composition: original.composition)
+        items.insert(copy, at: 0)
+        try write(Archive(entries: items), to: file)
+        return (items, copy.id)
+    }
+
+    private func validatedName(_ name: String) throws -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw LibraryError.invalidName }
+        return name
     }
 
     func active() throws -> WallpaperComposition? {
@@ -80,7 +135,7 @@ actor WallpaperLibrary {
         }
         let decoder = JSONDecoder()
         let version = try decoder.decode(Version.self, from: data).version
-        guard version == 1 else { throw LibraryError.unsupportedVersion(version) }
+        guard (1...5).contains(version) else { throw LibraryError.unsupportedVersion(version) }
         return try decoder.decode(type, from: data)
     }
 
@@ -88,5 +143,15 @@ actor WallpaperLibrary {
         let data = try JSONEncoder().encode(value)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: file, options: .atomic)
+    }
+
+    private static func archiveVersion(for composition: WallpaperComposition) -> Int {
+        let look = composition.adjustments
+        if !composition.extraWarps.isEmpty { return 5 }
+        if composition.warp != ArtworkWarp() { return 4 }
+        if composition.generatorID == WallpaperGeneration.contoursID || look.tone != nil || look.blur != 0 ||
+            look.complexity != 0 || look.symmetry != 0 || look.locks.contains(.blur) ||
+            look.locks.contains(.complexity) || look.locks.contains(.symmetry) { return 3 }
+        return composition.generatorID != GradientGenerator.id || composition.exportFormat == .heif ? 2 : 1
     }
 }

@@ -18,8 +18,11 @@ enum WallpaperExportChecks {
         ), shapeSelection: .linear)
         try checkFormats(wallpaper, directory: directory)
         try await checkCancellation(wallpaper, directory: directory)
-        try await checkLargeSnapshot(wallpaper, directory: directory)
-        print("Passed sRGB PNG and JPEG, device and custom dimensions, atomic replacement, cancellation, and a 6K export during editing")
+        var blurred = wallpaper
+        blurred.adjustments.blur = 20
+        blurred.adjustments.grain = 18
+        try await checkLargeSnapshot(blurred, directory: directory)
+        print("Passed sRGB PNG, JPEG and HEIF, device and custom dimensions, atomic replacement, cancellation, and a blurred 6K export during editing")
     }
 
     private static func checkFormats(_ composition: WallpaperComposition, directory: URL) throws {
@@ -55,6 +58,20 @@ enum WallpaperExportChecks {
         let compressed = try pixel(jpegImage, fractionX: 0.37, fractionY: 0.2)
         let uncompressed = try pixel(source, fractionX: 0.37, fractionY: 0.2)
         try check(zip(compressed, uncompressed).allSatisfy { abs(Int($0) - Int($1)) <= 4 }, "JPEG retains the expected colors")
+
+        let heif = directory.appending(path: "Waves.heic")
+        var waves = composition
+        waves.generatorID = WallpaperGeneration.wavesID
+        let heifRequest = WallpaperExportRequest(composition: waves, size: custom, format: .heif)
+        try WallpaperExporter.write(heifRequest, to: WallpaperExportDestination(url: heif))
+        let heifImage = try load(heif, size: custom, format: .heif)
+        let wavesSource = try GradientRenderer.image(for: waves.gradient, width: custom.width, height: custom.height,
+                                                     generatorID: waves.generatorID)
+        let heifPixel = try pixel(heifImage, fractionX: 0.37, fractionY: 0.2)
+        let wavesPixel = try pixel(wavesSource, fractionX: 0.37, fractionY: 0.2)
+        try check(zip(heifPixel, wavesPixel).allSatisfy { abs(Int($0) - Int($1)) <= 8 }, "HEIF retains Waves colors")
+        try check(WallpaperFormat.heif.accepts(directory.appending(path: "Image.HEIF")) &&
+                  !WallpaperFormat.heif.accepts(directory.appending(path: "Image.jpg")), "HEIF extensions are validated")
 
         let changed = try WallpaperExportDestination(url: jpeg)
         try original.write(to: jpeg, options: .atomic)
@@ -113,7 +130,7 @@ enum WallpaperExportChecks {
         let image = try load(url, size: size, format: .png)
         let output = try pixel(image, fractionX: 0.5, fractionY: 0.5)
         let expected = GradientRamp(stops: composition.gradient.stops).color(at: 0.5)
-        try check(abs(Int(output[0]) - Int((expected.red * 255).rounded())) <= 1 && output[2] > 100,
+        try check(abs(Int(output[0]) - Int((expected.red * 255).rounded())) <= 5 && output[2] > 100,
                   "The 6K export retains the colors captured before the edit")
     }
 

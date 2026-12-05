@@ -49,6 +49,14 @@ struct GradientWallpaper: Codable, Equatable, Sendable {
         }
     }
 
+    mutating func distributeStops() {
+        guard stops.count > 1 else { return }
+        let intervals = Double(stops.count - 1)
+        for index in stops.indices {
+            stops[index].position = Double(index) / intervals
+        }
+    }
+
     mutating func removeStop(_ id: GradientStop.ID) {
         guard stops.count > 2 else { return }
         stops.removeAll { $0.id == id }

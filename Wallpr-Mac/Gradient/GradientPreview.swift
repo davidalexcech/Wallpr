@@ -16,6 +16,9 @@ struct GradientPreview: View {
         let adjustments: WallpaperAdjustments
         let viewport: WallpaperSize
         let sampleSize: WallpaperSize
+        let generatorID: String
+        let warp: ArtworkWarp
+        let extraWarps: [ArtworkWarp]
     }
 
     private var request: Request {
@@ -24,7 +27,8 @@ struct GradientPreview: View {
         let divisor = isThumbnail ? (max(viewport.width, viewport.height) - 1) / 160 + 1 : (isEditing ? 4 : 2)
         return Request(gradient: composition.gradient, framing: composition.framing,
                        adjustments: adjustments, viewport: viewport,
-                       sampleSize: viewport.downsampled(by: divisor))
+                       sampleSize: viewport.downsampled(by: divisor), generatorID: composition.generatorID,
+                       warp: composition.warp, extraWarps: composition.extraWarps)
     }
 
     var body: some View {
@@ -51,7 +55,8 @@ struct GradientPreview: View {
             try GradientRenderer.image(for: request.gradient,
                                        width: request.sampleSize.width, height: request.sampleSize.height,
                                        framing: request.framing, adjustments: request.adjustments,
-                                       viewport: request.viewport)
+                                       viewport: request.viewport, generatorID: request.generatorID, warp: request.warp,
+                                       extraWarps: request.extraWarps)
         }
         do {
             let result = try await withTaskCancellationHandler {

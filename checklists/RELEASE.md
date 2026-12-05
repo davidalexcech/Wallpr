@@ -8,6 +8,6 @@
 
 ## Draft and publish
 
-- [ ] For an authorized draft, verify the repository, tag, versioned notes, preview audience, and CI asset hashes. Create it using `gh release create --draft --prerelease --verify-tag --notes-file docs/releases/vX.Y.Z.md vX.Y.Z <zip> <sha256>`. Verify the draft status and attachment digests.
+- [ ] For an authorized draft, verify the repository, tag, versioned notes, intended audience, and CI asset hashes. Create it using `gh release create --draft --verify-tag --notes-file docs/releases/vX.Y.Z.md vX.Y.Z <zip> <sha256>`; add `--prerelease` when a preview is requested. Verify the draft status and attachment digests.
 - [ ] For a public download, obtain Developer ID signing, hardened runtime, notarization, stapling, and a clean Gatekeeper install. Record which macOS versions and Macs were tested.
 - [ ] Obtain separate approval for public publishing and verify the published release URL and files.

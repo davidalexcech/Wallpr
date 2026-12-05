@@ -18,7 +18,7 @@ Each editor window owns a main-actor `WallpaperEditor`. Route edits through `cha
 
 [WallpaperComposition](../Wallpr-Mac/Composition/WallpaperComposition.swift) stores resolved geometry and ordered color stops alongside the seed. Undo, library opens, and relaunch restore these values directly. Preserve stop IDs when moving or recoloring a stop. A [preset](../Wallpr-Mac/Gradient/GradientPalette.swift) copies its swatches into editable stops.
 
-**New Colors** keeps stop positions and geometry. **New Variation** keeps exact colors in order. **New Wallpaper** keeps a fixed shape selection, locked Look values, and export settings. `checkGenerationActions` covers these boundaries.
+**New Colors** keeps stop positions and geometry. **New Variation** keeps exact colors in order. **New Wallpaper** keeps the generator, a fixed shape selection, locked Look values, and export settings. Selecting a generator in the sidebar preserves the colors, Look values, and export settings. `checkGenerationActions` covers these boundaries.
 
 ## Rendering and export
 
@@ -26,7 +26,9 @@ Geometry uses coordinates measured from the top left of the reference canvas. A 
 
 [GradientPreview](../Wallpr-Mac/Gradient/GradientPreview.swift) keys its background task on the render request, cancels superseded work, and checks cancellation before applying the image. Keep device frames and shape handles in the SwiftUI view layer. Preserve the shared renderer for previews, thumbnails, and export.
 
-Export captures the composition when it opens the Save panel. The chosen size and format complete that request. The worker writes to a staging directory on the destination volume, checks cancellation before installation, and installs the completed image with an atomic rename. Creation at a new path uses an exclusive rename to protect a destination that appears during export.
+Waves and Contours use the same editable gradient payload and deterministic seed-based coordinate warps. Axis offsets are calculated per row and column rather than per pixel; Waves draws flowing ribbons and Contours adds repeating bands. Gradient ramps repeat by reflection beyond their original bounds. Complexity controls detail. Symmetry changes the ramp for Gradient, the wave balance for Waves, and the band geometry for Contours. Blur applies a Gaussian blur scaled to the viewport and output resolution; grain is applied afterward. Up to eight editable Bend points apply local displacements before projection. Light and Dark remap palette luminance; opening older brightness-based designs selects a tone and can change their appearance.
+
+Export captures the composition when it opens the Save panel. PNG is lossless; JPEG and HEIF use Image I/O lossy encoding. The chosen size and format complete that request. The worker writes to a staging directory on the destination volume, checks cancellation before installation, and installs the completed image with an atomic rename. Creation at a new path uses an exclusive rename to protect a destination that appears during export. HEIF encoding requires access to the system encoder; a restricted sandbox can prevent the command-line regression test from encoding it.
 
 ## Saved data
 
@@ -34,6 +36,8 @@ The library actor serializes file work within the app. It writes versioned JSON 
 
 Keep old field defaults and version checks when changing the schema. Prototype history has a separate read-only decoder and retains its original catalog indices. [Legacy data and fixtures](../checklists/PYTHON-MIGRATION.md#reproduce-the-baseline)
 
+Version 1 remains in use for Gradient-only data without HEIF or new Look settings. A library or draft containing Waves or HEIF uses at least version 2. Contours, tone, blur, complexity, symmetry, or their locks require version 3. A custom Bend requires version 4; multiple bends require version 5. Older builds reject newer archives rather than silently misinterpreting them; current builds read versions 1–5 and refuse unknown versions.
+
 ## Adding a generator
 
-Gradient currently supplies the concrete payload in `WallpaperComposition` and the generation catalog. Extend the payload, decoder, and renderer together when introducing another generator. Exercise it through the sidebar, shared generation actions, save and reopen, preview, and export. Use fixtures to check old archives and color compatibility.
+Gradient, Waves, and Contours share the gradient payload in `WallpaperComposition` and the generation catalog. Extend the payload, decoder, and renderer together when introducing a generator with different data. Exercise it through the sidebar, shared generation actions, save and reopen, preview, and export. Use fixtures to check old archives and color compatibility.

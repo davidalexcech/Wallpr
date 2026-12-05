@@ -23,11 +23,36 @@ struct ColorCompatibleGenerator: Sendable {
 }
 
 enum WallpaperGeneration {
+    static let wavesID = "waves"
+    static let contoursID = "contours"
     static let generators = [
         ColorCompatibleGenerator(id: GradientGenerator.id, accepts: { $0.count >= 2 }, generate: { seed, stops in
             GradientGenerator.vary(stops: stops, seed: seed)
         }),
+        ColorCompatibleGenerator(id: wavesID, accepts: { $0.count >= 2 }, generate: { seed, stops in
+            GradientGenerator.vary(stops: stops, seed: seed)
+        }),
+        ColorCompatibleGenerator(id: contoursID, accepts: { $0.count >= 2 }, generate: { seed, stops in
+            GradientGenerator.vary(stops: stops, seed: seed)
+        }),
     ]
+
+    static func name(for id: String) -> String {
+        switch id {
+        case wavesID: "Waves"
+        case contoursID: "Contours"
+        default: "Gradient"
+        }
+    }
+
+    static func switching(_ composition: WallpaperComposition, to id: String, seed: UInt64) -> WallpaperComposition? {
+        guard id != composition.generatorID, generators.contains(where: { $0.id == id }) else { return nil }
+        var result = composition
+        result.generatorID = id
+        result.gradient = GradientGenerator.vary(stops: composition.gradient.stops, seed: seed,
+                                                 selection: composition.shapeSelection)
+        return result.isValid ? result : nil
+    }
 
     static func canChangeGenerator(from composition: WallpaperComposition,
                                    using generators: [ColorCompatibleGenerator] = WallpaperGeneration.generators) -> Bool {
@@ -42,7 +67,8 @@ enum WallpaperGeneration {
             let gradient = GradientGenerator.generate(seed: seed, selection: composition.shapeSelection,
                                                       excluding: composition.gradient.stops.map(\.color))
             result = WallpaperComposition(gradient: gradient, shapeSelection: composition.shapeSelection,
-                                          adjustments: newAdjustments(seed: seed, preserving: composition.adjustments),
+                                          adjustments: randomizedLook(seed: seed, preserving: composition.adjustments),
+                                          generatorID: composition.generatorID,
                                           exportSize: composition.exportSize, exportFormat: composition.exportFormat)
         case .newColors:
             result.gradient = GradientGenerator.recolor(composition.gradient, seed: seed)
@@ -59,7 +85,7 @@ enum WallpaperGeneration {
             let gradient = target.generate(seed, composition.gradient.stops)
             guard gradient.stops.map(\.color) == composition.gradient.stops.map(\.color) else { return nil }
             result = WallpaperComposition(gradient: gradient,
-                                          adjustments: newAdjustments(seed: seed, preserving: composition.adjustments),
+                                          adjustments: randomizedLook(seed: seed, preserving: composition.adjustments),
                                           generatorID: target.id, exportSize: composition.exportSize,
                                           exportFormat: composition.exportFormat)
         }
@@ -72,13 +98,13 @@ enum WallpaperGeneration {
         return generators.filter { $0.id != composition.generatorID && $0.accepts(colors) }
     }
 
-    private static func newAdjustments(seed: UInt64, preserving previous: WallpaperAdjustments) -> WallpaperAdjustments {
-        // Keep generated looks close to neutral so the colors and smooth ramps remain dominant.
+    static func randomizedLook(seed: UInt64, preserving previous: WallpaperAdjustments) -> WallpaperAdjustments {
         var random = SeededRandom(state: seed ^ 0xD1B54A32D192ED03)
-        var adjustments = WallpaperAdjustments(brightness: Double(random.index(count: 21) - 10),
-                                               saturation: Double(random.index(count: 25) - 10),
-                                               grain: Double(random.index(count: 9)),
-                                               locks: previous.locks)
+        var adjustments = previous
+        adjustments.grain = Double(random.index(count: 16))
+        adjustments.complexity = Double(random.index(count: 71))
+        adjustments.blur = Double(random.index(count: 36))
+        adjustments.symmetry = Double(random.index(count: 101))
         for adjustment in previous.locks {
             adjustments[adjustment] = previous[adjustment]
         }

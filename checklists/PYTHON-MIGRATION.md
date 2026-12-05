@@ -24,7 +24,7 @@ Original archive SHA-256 — `244fae2c5d8047303352d48269bb2f497ffa74abb0c066e6ae
 - [x] Use a read-only file picker. Swift compares every represented setting and the input file bytes on repeated imports.
 - [x] Compare complete, empty and mixed histories, invalid rows, active IDs, locks, duplicate IDs, defaults, bounds, transform edits, and codec fallback.
 - [x] Check native errors for bad JSON, invalid root shape, unsupported versions, missing files and the 8 MiB input limit. Python treats corrupt files and missing files as empty and ignores the version field. Wallpr surfaces errors and accepts absent version markers for older inputs.
-- [ ] Verify on the minimum supported macOS and complete a clean-install migration smoke test with a representative copied legacy profile.
+- [ ] Complete a clean-install migration smoke test with a representative copied legacy profile. The macOS 14 portion was waived at the user's request.
 
 ## Reproduce the baseline
 

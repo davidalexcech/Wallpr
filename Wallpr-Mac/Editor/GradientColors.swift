@@ -7,6 +7,7 @@ struct GradientColors: View {
 
     @State private var selectedID: GradientStop.ID?
     @State private var showsPalettes = false
+    @State private var paletteSearch = ""
     @State private var dragStart: GradientStop?
     @GestureState private var dragging = false
     @FocusState private var focusedID: GradientStop.ID?
@@ -40,10 +41,29 @@ struct GradientColors: View {
                     .accessibilityValue(showsPalettes ? "Expanded" : "Collapsed")
             }
             .buttonStyle(.borderless)
+            if let selected {
+                Stepper(value: Binding(
+                    get: { selected.position * 100 },
+                    set: { move(selected.id, to: $0 / 100) }
+                ), in: 0...100, step: 1) {
+                    HStack {
+                        Text("Position")
+                        Spacer()
+                        Text(selected.position, format: .percent.precision(.fractionLength(0...1)))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityValue(Text(selected.position, format: .percent.precision(.fractionLength(0...1))))
+                .help("Adjust the selected color’s position")
+            }
+            Button("Distribute Colors Evenly") {
+                editor.change("Distribute Colors", undo: undo) { $0.gradient.distributeStops() }
+            }
+            .help("Space the colors evenly across the gradient")
             if showsPalettes { palettes }
         }
         .padding(14)
-        .frame(width: 285)
         .onChange(of: focusedID) { _, id in
             if let id { selectedID = id }
         }
@@ -129,9 +149,19 @@ struct GradientColors: View {
     }
 
     private var palettes: some View {
-        ScrollView {
-            VStack(spacing: 3) {
-                ForEach(GradientPalette.starter) { palette in
+        let query = paletteSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = GradientPalette.starter.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+        return VStack(spacing: 6) {
+            TextField("Search palettes", text: $paletteSearch)
+                .textFieldStyle(.roundedBorder)
+            if matches.isEmpty {
+                Text("No matching palettes")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 3) {
+                        ForEach(matches) { palette in
                     Button {
                         editor.change("Apply \(palette.name)", undo: undo) { $0.gradient.stops = palette.stops() }
                         selectedID = nil
@@ -146,6 +176,8 @@ struct GradientColors: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
+                        }
+                    }
                 }
             }
         }

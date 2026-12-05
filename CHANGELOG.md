@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.0](docs/releases/v1.0.0.md) — In Review
+
+- Add a macOS app icon and multiple editable Bend points. Rework Waves into flowing ribbons and extend patterns beyond their original bounds.
+- Move editing controls into a right inspector, add an experimental canvas Bend tool, and apply grain over blur.
+- Make symmetry respond to each generator, remap palettes for Light and Dark, and add ten curated palettes.
+- Add Contours, Light/Dark tone, Complexity, Blur, and Symmetry, with seeded random detail and locks. Angular gradients start sharp and soften with Blur.
+- Add eight editable color palettes and expand the random palette selection.
+- Add the Waves generator, sharing editable gradient colors, shapes, previews, and export.
+- Add lossy HEIF export and an option to swap export dimensions.
+- Refine brightness and saturation to avoid premature clipping. Existing wallpapers with non-neutral Look values can render differently.
+- Search, filter, sort, duplicate, rename, and delete library entries. Newer library and draft formats are protected from older builds that cannot read them.
+- Show and reset individual Look values, adjust color-stop positions, and distribute stops evenly.
+
 ## [0.2.1](docs/releases/v0.2.1.md) — Gradient Editor Update
 
 - Move color stops with the arrow keys, with finer steps when holding Option.

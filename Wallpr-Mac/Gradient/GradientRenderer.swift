@@ -1,7 +1,9 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 
 enum GradientRenderer {
+    private static let blurContext = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
     enum RenderError: Error {
         case invalidSize
         case imageCreationFailed
@@ -12,7 +14,8 @@ enum GradientRenderer {
     static func image(for wallpaper: GradientWallpaper, width: Int, height: Int,
                       framing: ArtworkTransform = ArtworkTransform(),
                       adjustments: WallpaperAdjustments = WallpaperAdjustments(),
-                      viewport: WallpaperSize? = nil) throws -> CGImage {
+                      viewport: WallpaperSize? = nil, generatorID: String = GradientGenerator.id,
+                      warp: ArtworkWarp = ArtworkWarp(), extraWarps: [ArtworkWarp] = []) throws -> CGImage {
         let viewport = viewport ?? WallpaperSize(width: width, height: height)
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: 4)
         let (byteCount, imageOverflow) = rowBytes.multipliedReportingOverflow(by: height)
@@ -20,15 +23,13 @@ enum GradientRenderer {
             throw RenderError.invalidSize
         }
 
-        let exposure = pow(2, adjustments.brightness / 100)
-        let saturation = 1 + adjustments.saturation / 100
         let grain = adjustments.grain * 0.28
         let gradient = GradientRamp(stops: wallpaper.stops)
         let ramp = (0...4096).map { sample in
             let color = gradient.color(at: Double(sample) / 4096)
-            let luminance = color.red * 0.2126 + color.green * 0.7152 + color.blue * 0.0722
-            let value = SIMD3(color.red, color.green, color.blue)
-            return (SIMD3(repeating: luminance) + (value - luminance) * saturation) * exposure
+            let toned = adjustments.tone.map { tonalColor(color, tone: $0) } ?? color
+            return adjusted(toned, brightness: adjustments.tone == nil ? adjustments.brightness : 0,
+                            saturation: adjustments.saturation)
         }
         let last = Double(ramp.count - 1)
         let canvasWidth = Double(WallpaperCanvas.size.width)
@@ -40,28 +41,83 @@ enum GradientRenderer {
         let stepY = crop.height * canvasHeight / Double(height)
         let project = projection(for: wallpaper.geometry, width: canvasWidth, height: canvasHeight)
         let mapping = framing.mapping(aspect: WallpaperCanvas.aspect)
-        let position: (Double, Double) -> Double = framing == ArtworkTransform() ? project : { x, y in
+        let basePosition: (Double, Double) -> Double = framing == ArtworkTransform() ? project : { x, y in
             let point = mapping.artworkPoint(GradientPoint(x: x / canvasWidth, y: y / canvasHeight))
             return project(point.x * canvasWidth, point.y * canvasHeight)
         }
+        let phase = Double(wallpaper.seed % 10_000) / 10_000 * 2 * Double.pi
+        let isWaves = generatorID == WallpaperGeneration.wavesID
+        let isContours = generatorID == WallpaperGeneration.contoursID
+        let complexity = adjustments.complexity / 100
+        let symmetry = adjustments.symmetry / 100
+        let bends = ([warp] + extraWarps).filter { $0.dx != 0 || $0.dy != 0 }
+        let coordinates = (0..<width).map { left + (Double($0) + 0.5) * stepX }
+        // Wave offsets depend on only one axis each, so avoid trigonometry per pixel.
+        let waveY: [Double] = (isWaves || isContours) ? (0..<width).map { x -> Double in
+            let angle = coordinates[x] / canvasWidth * 2 * .pi + phase * 0.7
+            return canvasHeight * ((0.06 + complexity * 0.06) * sin(angle) +
+                                   complexity * 0.022 * sin(angle * 2 - phase))
+        } : []
         var pixels = Data(count: byteCount)
         try pixels.withUnsafeMutableBytes { rawBuffer in
             let buffer = rawBuffer.bindMemory(to: UInt8.self)
             for y in 0..<height {
                 try Task.checkCancellation()
                 let centerY = top + (Double(y) + 0.5) * stepY
+                let angleY = centerY / canvasHeight * 2 * .pi + phase
+                let waveX = (isWaves || isContours) ? canvasWidth * ((0.12 + complexity * 0.12) * sin(angleY) +
+                    complexity * 0.035 * sin(angleY * 2 + phase)) : 0
                 let noiseRow = wallpaper.seed ^ (UInt64(y) &* 0xBF58476D1CE4E5B9)
                 var offset = y * rowBytes
 
                 for x in 0..<width {
-                    let centerX = left + (Double(x) + 0.5) * stepX
-                    let value = position(centerX, centerY)
-                    let sample = min(max(value, 0), 1) * last
+                    let centerX = coordinates[x]
+                    var px = centerX + waveX * (1 - 0.65 * symmetry)
+                    var py = centerY + ((isWaves || isContours) ? waveY[x] * (1 - 0.65 * symmetry) : 0)
+                    for bend in bends {
+                        let dx = (centerX / canvasWidth - bend.center.x) * WallpaperCanvas.aspect
+                        let dy = centerY / canvasHeight - bend.center.y
+                        let influence = exp(-(dx * dx + dy * dy) / 0.045)
+                        px -= bend.dx * canvasWidth * influence
+                        py -= bend.dy * canvasHeight * influence
+                    }
+                    var value = basePosition(px, py)
+                    var highlight = 0.0
+                    if isContours {
+                        let dx = (px / canvasWidth - 0.5) * WallpaperCanvas.aspect
+                        let dy = py / canvasHeight - 0.5
+                        let radial = hypot(dx, dy) * 1.35
+                        value = value * (1 - symmetry) + radial * symmetry
+                        value = 0.5 + 0.5 * cos(value * (3 + 9 * complexity) * 2 * .pi + phase)
+                    } else if isWaves {
+                        // Broad, overlapping ribbons extend beyond the canvas instead of ending at its edges.
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let angle = point.x * 2 * .pi + phase * 0.7
+                        let curve = (0.06 + complexity * 0.06) * sin(angle) +
+                            complexity * 0.022 * sin(angle * 2 - phase)
+                        let flow = point.y + curve * 2.8 + 0.12 * value +
+                            0.055 * sin(point.y * 2 * .pi + phase)
+                        let turn = flow * (1.3 + complexity * 0.8) + phase / (2 * .pi)
+                        let ridge = sin(turn * 2 * .pi)
+                        value = 0.5 + 0.5 * ridge
+                        let edge = max(0, 1 - abs(ridge) * 7)
+                        highlight = edge * edge * 0.13
+                    } else if complexity > 0 {
+                        value += complexity * 0.045 * sin(value * 6 * .pi + phase)
+                    }
+                    if !isWaves && !isContours {
+                        let centered = 1 - abs(2 * (0...1).clamping(value) - 1)
+                        value = value * (1 - symmetry) + centered * symmetry
+                    }
+                    // Mirrored continuation keeps all generators defined beyond the original artwork.
+                    let repeated = value - floor(value / 2) * 2
+                    let sample = (repeated <= 1 ? repeated : 2 - repeated) * last
                     let index = Int(sample)
                     let fraction = sample - Double(index)
-                    let color = ramp[index] + (ramp[min(index + 1, ramp.count - 1)] - ramp[index]) * fraction
+                    let base = ramp[index] + (ramp[min(index + 1, ramp.count - 1)] - ramp[index]) * fraction
+                    let color = base + (SIMD3(repeating: 1) - base) * highlight
                     let noise = noise(x: x, row: noiseRow)
-                    let dither = noise + grain * (noise - 0.5)
+                    let dither = noise + (adjustments.blur == 0 ? grain : 0) * (noise - 0.5)
                     buffer[offset] = quantize(color.x, offset: dither)
                     buffer[offset + 1] = quantize(color.y, offset: dither)
                     buffer[offset + 2] = quantize(color.z, offset: dither)
@@ -79,7 +135,75 @@ enum GradientRenderer {
                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
             throw RenderError.imageCreationFailed
         }
-        return image
+        guard adjustments.blur > 0 else { return image }
+        try Task.checkCancellation()
+        let radius = adjustments.blur / 100 * min(Double(width) / crop.width, Double(height) / crop.height) * 0.025
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let input = CIImage(cgImage: image).clampedToExtent()
+        let blurred = input.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius]).cropped(to: bounds)
+        guard let output = blurContext.createCGImage(blurred, from: bounds, format: .RGBA8, colorSpace: space) else {
+            throw RenderError.imageCreationFailed
+        }
+        try Task.checkCancellation()
+        guard grain > 0 else { return output }
+        var finalPixels = Data(count: byteCount)
+        try finalPixels.withUnsafeMutableBytes { rawBuffer in
+            guard let context = CGContext(data: rawBuffer.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: rowBytes, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                            CGBitmapInfo.byteOrder32Big.rawValue) else { throw RenderError.imageCreationFailed }
+            context.draw(output, in: bounds)
+            let buffer = rawBuffer.bindMemory(to: UInt8.self)
+            for y in 0..<height {
+                try Task.checkCancellation()
+                let noiseRow = wallpaper.seed ^ (UInt64(y) &* 0xBF58476D1CE4E5B9)
+                for x in 0..<width {
+                    let delta = grain * (noise(x: x, row: noiseRow) - 0.5)
+                    let offset = y * rowBytes + x * 4
+                    for channel in 0..<3 { buffer[offset + channel] = UInt8(clamping: Int((Double(buffer[offset + channel]) + delta).rounded())) }
+                }
+            }
+        }
+        guard let finalProvider = CGDataProvider(data: finalPixels as CFData),
+              let finalImage = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                       bytesPerRow: rowBytes, space: space,
+                                       bitmapInfo: [.byteOrder32Big, CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)],
+                                       provider: finalProvider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+            throw RenderError.imageCreationFailed
+        }
+        return finalImage
+    }
+
+    private static func tonalColor(_ color: GradientColor, tone: WallpaperTone) -> GradientColor {
+        let value = SIMD3(color.red, color.green, color.blue)
+        let luma = color.red * 0.2126 + color.green * 0.7152 + color.blue * 0.0722
+        let target = tone == .dark ? 0.04 + 0.50 * luma : 0.42 + 0.54 * luma
+        let result: SIMD3<Double>
+        if target < luma { result = value * (target / max(luma, 0.000001)) }
+        else { result = value + (SIMD3(repeating: 1) - value) * ((target - luma) / max(1 - luma, 0.000001)) }
+        return GradientColor(red: result.x, green: result.y, blue: result.z)
+    }
+
+    // Saturation moves toward grey or the furthest in-gamut color on the same luminance ray.
+    // Brightness blends toward black or white, avoiding channel clipping and giving useful endpoints.
+    static func adjusted(_ color: GradientColor, brightness: Double, saturation: Double) -> SIMD3<Double> {
+        let value = SIMD3(color.red, color.green, color.blue)
+        let luminance = color.red * 0.2126 + color.green * 0.7152 + color.blue * 0.0722
+        let grey = SIMD3<Double>(repeating: luminance)
+        let delta = value - grey
+        let amount = (-1...1).clamping(saturation / 100)
+        var scale = 1 + amount
+        if amount > 0 {
+            var maximum = Double.infinity
+            for channel in 0..<3 {
+                if delta[channel] > 0 { maximum = min(maximum, (1 - luminance) / delta[channel]) }
+                else if delta[channel] < 0 { maximum = min(maximum, -luminance / delta[channel]) }
+            }
+            if maximum.isFinite { scale = 1 + (maximum - 1) * amount }
+        }
+        let saturated = grey + delta * scale
+        let light = (-1...1).clamping(brightness / 100)
+        return light < 0 ? saturated * (1 + light) : saturated + (SIMD3(repeating: 1) - saturated) * light
     }
 
     private static func projection(for geometry: GradientGeometry, width: Double, height: Double)
@@ -105,7 +229,7 @@ enum GradientRenderer {
             let centerX = center.x * width
             let centerY = center.y * height
             let sweep = GradientGeometry.editableSweepRange.clamping(sweep)
-            let focus = min(width, height) * 0.13
+            let focus = min(width, height) * 0.001
             let focusSquared = focus * focus
             return { x, y in
                 let dx = x - centerX

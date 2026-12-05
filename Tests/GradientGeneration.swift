@@ -45,9 +45,92 @@ enum GradientGeneration {
         try checkAngularReturn()
         try checkDevicePreviews()
         try checkDither()
+        try checkLookAdjustments()
+        try checkSymmetry()
+        try checkGrainAfterBlur()
+        try checkExtendedArtwork()
         print("Passed fixed seeds, angular center and both sides of the sweep, device preview crops, and dithering")
         try await WallpaperEditing.run()
         try await WallpaperExportChecks.run()
+    }
+
+    private static func checkExtendedArtwork() throws {
+        let wallpaper = GradientWallpaper(seed: 719, stops: [
+            GradientStop(id: 0, color: GradientColor(hex: 0x346281), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0xB4D6EA), position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0.1, y: 0.4), end: GradientPoint(x: 0.9, y: 0.6)))
+        for id in [GradientGenerator.id, WallpaperGeneration.wavesID, WallpaperGeneration.contoursID] {
+            let image = try GradientRenderer.image(for: wallpaper, width: 120, height: 80,
+                                                   framing: ArtworkTransform(x: 2, y: -2, scale: 0.25), generatorID: id)
+            let data = try pixels(in: image)
+            for y in stride(from: 0, to: image.height, by: 9) {
+                for x in stride(from: 0, to: image.width, by: 9) {
+                    let offset = y * image.bytesPerRow + x * 4
+                    try check(data[offset] > 15 && data[offset + 1] > 15 && data[offset + 2] > 15,
+                              "\(id) fills distant views without black voids")
+                }
+            }
+        }
+    }
+
+    private static func checkGrainAfterBlur() throws {
+        let wallpaper = GradientWallpaper(seed: 44, stops: [
+            GradientStop(id: 0, color: GradientColor(hex: 0x2060A0), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0xE0A040), position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0.5, y: 0), end: GradientPoint(x: 0.5, y: 1)))
+        let smooth = try GradientRenderer.image(for: wallpaper, width: 120, height: 100,
+                                                adjustments: WallpaperAdjustments(blur: 80))
+        let textured = try GradientRenderer.image(for: wallpaper, width: 120, height: 100,
+                                                  adjustments: WallpaperAdjustments(grain: 80, blur: 80))
+        let a = try pixels(in: smooth)
+        let b = try pixels(in: textured)
+        let row = 50 * textured.bytesPerRow
+        let differences = (10..<110).map { abs(Int(a[row + $0 * 4]) - Int(b[row + $0 * 4])) }
+        try check(differences.filter { $0 >= 4 }.count > 30, "Grain remains visible over strong blur")
+        let top = 10 * textured.bytesPerRow + 60 * 4
+        let bottom = 90 * textured.bytesPerRow + 60 * 4
+        try check(b[top] < b[bottom], "Adding grain after blur keeps the image orientation")
+    }
+
+    private static func checkSymmetry() throws {
+        var wallpaper = GradientGenerator.generate(seed: 9, selection: .linear)
+        wallpaper.geometry = .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5))
+        let image = try GradientRenderer.image(for: wallpaper, width: 200, height: 130,
+                                               adjustments: WallpaperAdjustments(symmetry: 100),
+                                               viewport: WallpaperCanvas.size)
+        let data = try pixels(in: image)
+        for x in [5, 40, 85] {
+            let left = 65 * image.bytesPerRow + x * 4
+            let right = 65 * image.bytesPerRow + (199 - x) * 4
+            for channel in 0..<3 {
+                try check(abs(Int(data[left + channel]) - Int(data[right + channel])) <= 1,
+                          "Full symmetry mirrors the artwork around the canvas center")
+            }
+        }
+        for id in [WallpaperGeneration.wavesID, WallpaperGeneration.contoursID] {
+            let asymmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80, generatorID: id)
+            let symmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80,
+                                                       adjustments: WallpaperAdjustments(symmetry: 100), generatorID: id)
+            try check(pixels(in: asymmetric) != pixels(in: symmetric), "\(id) responds to symmetry")
+        }
+    }
+
+    private static func checkLookAdjustments() throws {
+        let color = GradientColor(red: 0.2, green: 0.5, blue: 0.8)
+        let neutral = GradientRenderer.adjusted(color, brightness: 0, saturation: 0)
+        try check(abs(neutral.x - color.red) < 1e-12 && abs(neutral.y - color.green) < 1e-12 &&
+                  abs(neutral.z - color.blue) < 1e-12, "Neutral Look preserves the original color")
+        let grey = GradientRenderer.adjusted(color, brightness: 0, saturation: -100)
+        try check(abs(grey.x - grey.y) < 1e-12 && abs(grey.y - grey.z) < 1e-12, "Minimum color produces grey")
+        let vivid = GradientRenderer.adjusted(color, brightness: 0, saturation: 100)
+        try check(vivid.z > color.blue && vivid.x < color.red && (0...1).contains(vivid.x) &&
+                  (0...1).contains(vivid.y) && (0...1).contains(vivid.z), "Maximum color increases saturation without clipping")
+        try check(GradientRenderer.adjusted(color, brightness: -100, saturation: 0) == SIMD3(repeating: 0) &&
+                  GradientRenderer.adjusted(color, brightness: 100, saturation: 0) == SIMD3(repeating: 1),
+                  "Brightness endpoints are black and white")
+        let brighter = GradientRenderer.adjusted(color, brightness: 50, saturation: 0)
+        try check(brighter.x > color.red && brighter.y > color.green && brighter.z > color.blue && brighter.z < 1,
+                  "Brightness lifts channels smoothly before the endpoint")
     }
 
     private static func checkRampContinuity() throws {
@@ -77,6 +160,9 @@ enum GradientGeneration {
         let data = try pixels(in: image)
         let repeated = try GradientRenderer.image(for: wallpaper, width: 257, height: 257)
         try check(data == pixels(in: repeated), "Same resolved settings render identical pixels")
+        let soft = try GradientRenderer.image(for: wallpaper, width: 257, height: 257,
+                                               adjustments: WallpaperAdjustments(blur: 100))
+        let softPixels = try pixels(in: soft)
 
         let before = 127 * image.bytesPerRow + 246 * 4
         let after = 129 * image.bytesPerRow + 246 * 4
@@ -85,8 +171,11 @@ enum GradientGeneration {
                       "Angular seam differs by more than one 8-bit level")
             let coreLeft = 128 * image.bytesPerRow + 126 * 4
             let coreRight = 128 * image.bytesPerRow + 130 * 4
-            try check(abs(Int(data[coreLeft + channel]) - Int(data[coreRight + channel])) <= 2,
-                      "Angular center transitions smoothly between opposing directions")
+            if channel == 1 {
+                try check(abs(Int(softPixels[coreLeft + channel]) - Int(softPixels[coreRight + channel])) <
+                          abs(Int(data[coreLeft + channel]) - Int(data[coreRight + channel])),
+                          "Blur softens the initially sharp angular center")
+            }
         }
         let opposite = 128 * image.bytesPerRow + 10 * 4
         try check(abs(Int(data[opposite + 1]) - Int(data[after + 1])) > 50, "Angular ramp shows both colors")

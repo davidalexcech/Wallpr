@@ -103,7 +103,7 @@ private final class ExportPanelOptions: NSObject, ObservableObject, NSOpenSavePa
             let suffix = name.pathExtension.lowercased()
             panel.allowedContentTypes = [format.contentType]
             // Keep the base filename when changing a displayed image extension.
-            if ["png", "jpg", "jpeg"].contains(suffix) {
+            if ["png", "jpg", "jpeg", "heic", "heif"].contains(suffix) {
                 panel.nameFieldStringValue = name.deletingPathExtension
             }
         }
@@ -130,6 +130,10 @@ private final class ExportPanelOptions: NSObject, ObservableObject, NSOpenSavePa
     func use(_ size: WallpaperSize) {
         width = String(size.width)
         height = String(size.height)
+    }
+
+    func swapDimensions() {
+        (width, height) = (height, width)
     }
 
     func panel(_ sender: Any, validate url: URL) throws {
@@ -173,6 +177,11 @@ private struct ExportPanelAccessory: View {
                     .monospacedDigit()
                     .accessibilityLabel("Height in pixels")
                 Text("px").foregroundStyle(.secondary)
+                Button("Swap Width and Height", systemImage: "arrow.left.arrow.right") {
+                    options.swapDimensions()
+                }
+                .labelStyle(.iconOnly)
+                .help("Swap width and height")
             }
             .textFieldStyle(.roundedBorder)
             if options.size == nil {

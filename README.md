@@ -1,4 +1,4 @@
-![An illuminated ribbon shifting from apricot and pink to violet and electric blue](docs/assets/wallpr-banner.jpg)
+<p align="center"><img src="docs/assets/wallpr-icon.png" width="180" alt="Wallpr app icon with flowing blue and coral ribbons"></p>
 
 <h1 align="center">Wallpr</h1>
 <p align="center"><strong>A wallpaper studio for Mac.</strong></p>
@@ -8,17 +8,21 @@
   · <a href="https://github.com/davidalexcech/Wallpr/actions">Builds</a>
 </p>
 
-Wallpr makes editable gradient wallpapers. Generate a design, adjust it on the canvas, and export it at the right size for your display.
+Wallpr makes editable Gradient, Waves, and Contours wallpapers. Generate a design, adjust it on the canvas, and export it at the right size for your display.
 
-## Gradient Studio preview
+## Wallpaper studio preview
 
-The current source builds [Wallpr 0.2.1](docs/releases/v0.2.1.md).
+The latest published preview is [Wallpr 0.2.1](docs/releases/v0.2.1.md). The current source is prepared as a [1.0.0 review candidate](docs/releases/v1.0.0.md), which has not yet been released.
 
-1. Choose **New Wallpaper** (⌘R). Use **Edit Shape**, **Colors**, and **Look** to make it your own.
+1. Choose **Gradient**, **Waves**, or **Contours** in the sidebar, then **New Wallpaper** (⌘R). Use the right inspector to edit the shape, colors, and look. Waves bends the gradient into a flowing pattern; Contours turns it into repeating bands.
 2. Open **Preview** to check the crop on a MacBook Pro, iPhone, or iPad. Choose **Use This Size** to carry the device size into export.
-3. Choose **Export…** (⌘S) for PNG or JPEG, or **Library → Save to Library…** for an editable copy.
+3. Choose **Export…** (⌘S) for PNG, JPEG, or HEIF, or **Library → Save to Library…** for an editable copy. JPEG and HEIF use lossy compression.
 
 Wallpr runs locally and restores the active wallpaper when it reopens. **Library → Legacy History…** opens the [sample history](Tests/Fixtures/history.json) or a compatible prototype history for browsing.
+Use **Open Library…** to search, filter, sort, duplicate, rename, or delete saved copies. In **Look**, choose a light or dark palette and adjust Color, Grain, Complexity, Blur, and Symmetry. Symmetry changes the underlying pattern differently for each generator; grain is applied after blur. New wallpapers randomize unlocked Grain, Complexity, Blur, and Symmetry while retaining Color and tone. The export panel can swap width and height.
+In **Colors**, adjust the selected stop’s position, distribute stops evenly, and search the palette presets. These changes can be undone.
+
+Use **Bend** in the inspector to place influence points and pull nearby artwork. Add up to eight bends, select their centers on the canvas, and remove or reset them. These experimental deformations are editable, undoable, and saved with the design. Patterns continue beyond the original framing. Opening an older wallpaper maps its former brightness to Light or Dark; its appearance can change. Libraries and drafts using newer features use an archive version that older Wallpr builds cannot open.
 
 ## Download and compatibility
 

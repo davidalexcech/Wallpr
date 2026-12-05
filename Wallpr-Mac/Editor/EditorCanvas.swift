@@ -3,14 +3,14 @@ import SwiftUI
 struct EditorCanvas: View {
     @ObservedObject var editor: WallpaperEditor
     @Binding var previewDevice: WallpaperDevice?
-    @Environment(\.colorScheme) private var appearance
     @Environment(\.undoManager) private var undo
 
     @State private var showsHandles = false
-    @State private var showsColors = false
-    @State private var showsLook = false
+    @State private var showsWarp = false
+    @State private var selectedBend = 0
 
     var body: some View {
+        HStack(spacing: 0) {
         GeometryReader { proxy in
             VStack(spacing: 14) {
                 if let previewDevice {
@@ -22,11 +22,14 @@ struct EditorCanvas: View {
                     let height = max(1, min((proxy.size.width - 48) / WallpaperCanvas.aspect, proxy.size.height - 86))
                     board(CGSize(width: height * WallpaperCanvas.aspect, height: height))
                 }
-                controls
             }
             .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        Divider()
+        inspector
+            .frame(width: 310)
+        }
     }
 
     private func previewOptions(_ device: WallpaperDevice) -> some View {
@@ -55,10 +58,13 @@ struct EditorCanvas: View {
         return ZStack {
             GradientPreview(composition: editor.composition, isEditing: editor.isEditing)
                 .contentShape(Rectangle())
-                .onTapGesture { showsHandles.toggle() }
+                .onTapGesture { if !showsWarp { showsHandles.toggle() } }
                 .help(showsHandles ? "Click to hide shape handles" : "Click to edit the gradient")
             if showsHandles {
                 GeometryHandles(editor: editor, size: size)
+            }
+            if showsWarp {
+                WarpHandles(editor: editor, size: size, selectedBend: $selectedBend)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -67,64 +73,64 @@ struct EditorCanvas: View {
         .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
     }
 
-    private var controls: some View {
-        let bar = HStack(spacing: 7) {
-            Menu {
-                Picker("Shape", selection: shapeSelection) {
-                    ForEach(GradientShapeSelection.allCases, id: \.self) { option in
-                        Text(option.rawValue.capitalized).tag(option)
+    private var inspector: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Shape & Bend").font(.headline).padding(.horizontal, 16).padding(.top, 16)
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Shape", selection: shapeSelection) {
+                        ForEach(GradientShapeSelection.allCases, id: \.self) { option in
+                            Text(option.rawValue.capitalized).tag(option)
+                        }
                     }
+                    HStack {
+                        Button(showsHandles ? "Done Editing" : "Edit Shape") {
+                            previewDevice = nil
+                            showsWarp = false
+                            showsHandles.toggle()
+                        }
+                        Button(showsWarp ? "Done Bending" : "Bend") {
+                            previewDevice = nil
+                            showsHandles = false
+                            showsWarp.toggle()
+                        }
+                    }
+                    HStack {
+                        Button("Add Bend", systemImage: "plus") {
+                            editor.change("Add Bend", undo: undo) {
+                                let position = Double($0.extraWarps.count % 3) * 0.15 + 0.35
+                                $0.extraWarps.append(ArtworkWarp(center: GradientPoint(x: position, y: 0.35)))
+                            }
+                            selectedBend = editor.composition.bends.count - 1
+                            showsWarp = true
+                            showsHandles = false
+                            previewDevice = nil
+                        }
+                        .disabled(editor.composition.bends.count >= 8)
+                        Button("Remove Bend", systemImage: "minus") {
+                            editor.change("Remove Bend", undo: undo) { $0.removeBend(at: selectedBend) }
+                            selectedBend = min(selectedBend, editor.composition.bends.count - 1)
+                        }
+                    }
+                    Button("Reset All Bends") {
+                        editor.change("Reset Bends", undo: undo) { $0.warp = ArtworkWarp(); $0.extraWarps = [] }
+                        selectedBend = 0
+                    }
+                    .disabled(editor.composition.warp == ArtworkWarp() && editor.composition.extraWarps.isEmpty)
+                    Text("Select a bend center, then drag its pull handle. Add up to eight bends.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-            } label: {
-                Label("Shape", systemImage: "circle.lefthalf.filled")
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Choose the gradient shape")
-
-            Button {
-                if previewDevice == nil {
-                    showsHandles.toggle()
-                } else {
-                    previewDevice = nil
-                    showsHandles = true
-                }
-            } label: {
-                let editingShape = showsHandles && previewDevice == nil
-                Label(editingShape ? "Done" : "Edit Shape", systemImage: editingShape ? "checkmark" : "cursorarrow.rays")
-            }
-            .accessibilityValue(showsHandles && previewDevice == nil ? "Handles shown" : "Handles hidden")
-            .help(showsHandles && previewDevice == nil ? "Hide shape handles" : "Show handles on the wallpaper")
-
-            Divider().frame(height: 15)
-
-            Button("Colors", systemImage: "swatchpalette") {
-                showsColors.toggle()
-            }
-            .popover(isPresented: $showsColors, arrowEdge: .top) {
+                .padding(16)
+                Divider()
+                Text("Colors").font(.headline).padding(.horizontal, 16).padding(.top, 16)
                 GradientColors(editor: editor)
-            }
-
-            Button("Look", systemImage: "slider.horizontal.3") {
-                showsLook.toggle()
-            }
-            .popover(isPresented: $showsLook, arrowEdge: .top) {
+                Divider()
+                Text("Look").font(.headline).padding(.horizontal, 16).padding(.top, 16)
                 WallpaperLook(editor: editor)
             }
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(appearance == .dark ? Color(white: 0.89) : Color(white: 0.22))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-
-        return Group {
-            if #available(macOS 26, *) {
-                bar.glassEffect(.regular, in: Capsule())
-            } else {
-                bar.background(.regularMaterial, in: Capsule())
-                    .overlay { Capsule().strokeBorder(.primary.opacity(0.09)).allowsHitTesting(false) }
-            }
-        }
+        .background(.regularMaterial)
+        .accessibilityLabel("Wallpaper Inspector")
     }
 
     private var shapeSelection: Binding<GradientShapeSelection> {
@@ -133,6 +139,47 @@ struct EditorCanvas: View {
         } set: { selection in
             editor.change("Change Gradient Shape", undo: undo) { $0.selectShape(selection) }
             showsHandles = selection != .random
+            showsWarp = false
+        }
+    }
+}
+
+private struct WarpHandles: View {
+    @ObservedObject var editor: WallpaperEditor
+    @Environment(\.undoManager) private var undo
+    let size: CGSize
+    @Binding var selectedBend: Int
+
+    var body: some View {
+        let bends = editor.composition.bends
+        let index = min(selectedBend, bends.count - 1)
+        let warp = bends[index]
+        let center = CGPoint(x: warp.center.x * size.width, y: warp.center.y * size.height)
+        let pull = CGPoint(x: min(max(12, center.x + 42 + warp.dx * size.width), max(12, size.width - 12)),
+                           y: min(max(12, center.y + warp.dy * size.height), max(12, size.height - 12)))
+        ZStack {
+            CanvasGuide { $0.addLines([center, pull]) }
+            ForEach(Array(bends.enumerated()), id: \.offset) { number, bend in
+                let point = CGPoint(x: bend.center.x * size.width, y: bend.center.y * size.height)
+                CanvasHandle("Bend \(number + 1) Center", symbol: number == index ? "plus" : "circle.fill", point: point,
+                             editor: editor, onSelect: { selectedBend = number }) { location in
+                    selectedBend = number
+                    editor.change("Move Bend Center", undo: undo) {
+                        var updated = $0.bends[number]
+                        updated.center = GradientPoint(x: (0.05...0.95).clamping(location.x / size.width),
+                                                       y: (0.05...0.95).clamping(location.y / size.height))
+                        $0.setBend(updated, at: number)
+                    }
+                }
+            }
+            CanvasHandle("Bend Pull", symbol: "arrow.up.left.and.arrow.down.right", point: pull, editor: editor) { location in
+                editor.change("Pull Artwork", undo: undo) {
+                    var updated = $0.bends[index]
+                    updated.dx = (-0.5...0.5).clamping((location.x - center.x - 42) / size.width)
+                    updated.dy = (-0.5...0.5).clamping((location.y - center.y) / size.height)
+                    $0.setBend(updated, at: index)
+                }
+            }
         }
     }
 }
@@ -264,6 +311,7 @@ private struct CanvasHandle: View {
     let symbol: String
     let point: CGPoint
     let editor: WallpaperEditor
+    let onSelect: () -> Void
     let onChange: (CGPoint) -> Void
 
     @Environment(\.undoManager) private var undo
@@ -271,12 +319,13 @@ private struct CanvasHandle: View {
     @GestureState private var dragging = false
     @FocusState private var focused: Bool
 
-    init(_ label: String, symbol: String, point: CGPoint, editor: WallpaperEditor,
+    init(_ label: String, symbol: String, point: CGPoint, editor: WallpaperEditor, onSelect: @escaping () -> Void = {},
          onChange: @escaping (CGPoint) -> Void) {
         self.label = label
         self.symbol = symbol
         self.point = point
         self.editor = editor
+        self.onSelect = onSelect
         self.onChange = onChange
     }
 
@@ -293,10 +342,12 @@ private struct CanvasHandle: View {
             .focusable()
             .focused($focused)
             .onMoveCommand(perform: nudge)
+            .onTapGesture(perform: onSelect)
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .updating($dragging) { _, active, _ in active = true }
                 .onChanged { gesture in
                     if start == nil {
+                        onSelect()
                         start = point
                         editor.beginInteraction(label)
                     }

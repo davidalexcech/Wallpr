@@ -7,13 +7,24 @@ import UniformTypeIdentifiers
 enum WallpaperFormat: String, Codable, CaseIterable, Sendable {
     case png
     case jpeg
+    case heif
 
     var title: String { rawValue.uppercased() }
-    var contentType: UTType { self == .png ? .png : .jpeg }
+    var contentType: UTType {
+        switch self {
+        case .png: .png
+        case .jpeg: .jpeg
+        case .heif: .heic
+        }
+    }
 
     func accepts(_ url: URL) -> Bool {
         let suffix = url.pathExtension.lowercased()
-        return self == .png ? suffix == "png" : ["jpg", "jpeg"].contains(suffix)
+        switch self {
+        case .png: return suffix == "png"
+        case .jpeg: return ["jpg", "jpeg"].contains(suffix)
+        case .heif: return ["heic", "heif"].contains(suffix)
+        }
     }
 }
 
@@ -97,7 +108,8 @@ enum WallpaperExporter {
         let image = try GradientRenderer.image(for: composition.gradient,
                                                width: request.size.width, height: request.size.height,
                                                framing: composition.framing, adjustments: composition.adjustments,
-                                               viewport: request.size)
+                                               viewport: request.size, generatorID: composition.generatorID,
+                                               warp: composition.warp, extraWarps: composition.extraWarps)
         try Task.checkCancellation()
 
         let manager = FileManager.default
@@ -109,7 +121,7 @@ enum WallpaperExporter {
             throw WallpaperExportError.encodingFailed(request.format)
         }
 
-        let properties: CFDictionary? = request.format == .jpeg
+        let properties: CFDictionary? = request.format != .png
             ? [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary : nil
         CGImageDestinationAddImage(imageDestination, image, properties)
         guard CGImageDestinationFinalize(imageDestination) else { throw WallpaperExportError.encodingFailed(request.format) }
