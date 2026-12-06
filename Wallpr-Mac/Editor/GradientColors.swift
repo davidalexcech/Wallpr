@@ -162,20 +162,20 @@ struct GradientColors: View {
                 ScrollView {
                     VStack(spacing: 3) {
                         ForEach(matches) { palette in
-                    Button {
-                        editor.change("Apply \(palette.name)", undo: undo) { $0.gradient.stops = palette.stops() }
-                        selectedID = nil
-                        showsPalettes = false
-                    } label: {
-                        HStack(spacing: 9) {
-                            GradientSwatch(stops: palette.stops()).frame(width: 52, height: 16)
-                            Text(palette.name)
-                            Spacer()
-                        }
-                        .padding(3)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
+                            Button {
+                                editor.change("Apply \(palette.name)", undo: undo) { $0.gradient.stops = palette.stops() }
+                                selectedID = nil
+                                showsPalettes = false
+                            } label: {
+                                HStack(spacing: 9) {
+                                    GradientSwatch(stops: palette.stops()).frame(width: 52, height: 16)
+                                    Text(palette.name)
+                                    Spacer()
+                                }
+                                .padding(3)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
                         }
                     }
                 }

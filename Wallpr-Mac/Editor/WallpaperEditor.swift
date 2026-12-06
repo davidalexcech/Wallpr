@@ -26,10 +26,18 @@ final class WallpaperEditor: ObservableObject {
         restoredDraft = true
         do {
             let saved = try await drafts.restore()
-            guard !hasEdited, !Task.isCancelled else { return }
+            if Task.isCancelled {
+                restoredDraft = false
+                return
+            }
+            guard !hasEdited else { return }
             if let saved { composition = saved }
             else { drafts.save(composition) }
         } catch {
+            if Task.isCancelled {
+                restoredDraft = false
+                return
+            }
             drafts.errorMessage = "Wallpr couldn’t reopen your last wallpaper. \(error.localizedDescription)"
         }
     }

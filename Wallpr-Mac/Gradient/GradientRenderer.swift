@@ -48,8 +48,18 @@ enum GradientRenderer {
         let phase = Double(wallpaper.seed % 10_000) / 10_000 * 2 * Double.pi
         let isWaves = generatorID == WallpaperGeneration.wavesID
         let isContours = generatorID == WallpaperGeneration.contoursID
+        let isAurora = generatorID == WallpaperGeneration.auroraID
+        let isOrbits = generatorID == WallpaperGeneration.orbitsID
+        let isPrisms = generatorID == WallpaperGeneration.prismsID
+        let isLiquidInk = generatorID == WallpaperGeneration.liquidInkID
+        let isCaustics = generatorID == WallpaperGeneration.causticsID
+        let isLiquidMetal = generatorID == WallpaperGeneration.liquidMetalID
+        let isDichroicFilm = generatorID == WallpaperGeneration.dichroicFilmID
         let complexity = adjustments.complexity / 100
         let symmetry = adjustments.symmetry / 100
+        let prismOffset = 0.12 * sin(phase)
+        let causticsFrequency = 5 + 7 * complexity
+        let causticsDistortion = 1.4 * (1 - 0.7 * symmetry)
         let bends = ([warp] + extraWarps).filter { $0.dx != 0 || $0.dy != 0 }
         let coordinates = (0..<width).map { left + (Double($0) + 0.5) * stepX }
         // Wave offsets depend on only one axis each, so avoid trigonometry per pixel.
@@ -102,10 +112,76 @@ enum GradientRenderer {
                         value = 0.5 + 0.5 * ridge
                         let edge = max(0, 1 - abs(ridge) * 7)
                         highlight = edge * edge * 0.13
+                    } else if isAurora {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = point.x - 0.5
+                        let y = point.y - 0.5
+                        let sweep = y + 0.2 * sin(x * 3.5 + phase) * (1 - 0.75 * symmetry)
+                        let folds = sin(x * (5 + complexity * 8) + phase + sweep * 5)
+                        let curtain = exp(-abs(sweep + folds * 0.035 * complexity) * (3.5 + complexity * 2))
+                        value = 0.5 + (value - 0.5) * 0.45 + curtain * (0.32 + 0.15 * folds * complexity)
+                        highlight = curtain * (0.07 + 0.10 * complexity * max(0, folds))
+                    } else if isOrbits {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = (point.y - 0.5) * (1.45 - 0.45 * symmetry)
+                        let radius = hypot(x, y)
+                        let rings = cos((radius * (4 + 8 * complexity) + 0.12 * value) * 2 * .pi + phase)
+                        let rim = pow(max(0, rings), 8)
+                        value = 0.5 + 0.25 * sin(radius * 4 + phase) + 0.22 * value + 0.16 * rings
+                        highlight = rim * (0.10 + 0.10 * complexity)
+                    } else if isPrisms {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = point.y - 0.5
+                        let ridge = abs(y + x * (0.45 * (1 - symmetry)) + prismOffset)
+                        let facets = abs(x) * 0.35 + ridge * (1.3 + 0.7 * complexity)
+                        let reflections = sin(facets * (8 + 12 * complexity) + phase)
+                        value = 0.25 + value * 0.45 + facets * 0.55 + reflections * 0.08 * complexity
+                        highlight = exp(-ridge * (25 + 25 * complexity)) * 0.18
+                    } else if isLiquidInk {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = point.y - 0.5
+                        let radius = hypot(x, y)
+                        let swirl = (0.5 + complexity * 2.2) * exp(-radius * 1.8) * (1 - 0.7 * symmetry)
+                        let flow = x * cos(swirl) - y * sin(swirl) +
+                            0.12 * sin(y * (6 + complexity * 8) + phase)
+                        value = 0.5 + 0.45 * sin(flow * (4 + 5 * complexity) + phase + value)
+                        highlight = 0.05 * complexity * max(0, sin(flow * 18 + phase))
+                    } else if isCaustics {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = point.y - 0.5
+                        let a = sin(x * causticsFrequency + causticsDistortion * sin(y * 4 + phase) + phase)
+                        let b = sin(y * causticsFrequency - causticsDistortion * sin(x * 4 - phase) - phase)
+                        let interference = (a + b) * 0.5
+                        let glint = pow(max(0, 1 - abs(interference) * (3 + 5 * complexity)), 2)
+                        value = 0.5 + value * 0.25 + interference * 0.25
+                        highlight = glint * (0.12 + 0.14 * complexity)
+                    } else if isLiquidMetal {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = point.y - 0.5
+                        let warp = sin(y * 5 + phase) * (0.18 + complexity * 0.12) * (1 - 0.7 * symmetry)
+                        let reflection = sin((x + warp) * (8 + complexity * 8) + value * 2 + phase)
+                        let secondary = sin(y * 9 - x * 4 + phase) * complexity * 0.12
+                        value = 0.5 + 0.38 * reflection + secondary
+                        let glare = max(0, reflection)
+                        highlight = glare * glare * glare * (0.18 + complexity * 0.1)
+                    } else if isDichroicFilm {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = point.y - 0.5
+                        let curve = y + 0.3 * sin(x * 3 + phase) * (1 - 0.7 * symmetry)
+                        let bands = sin(curve * (8 + 12 * complexity) + 2 * value + phase)
+                        let sheen = max(0, 1 - abs(curve) * 2)
+                        value = 0.5 + 0.32 * bands + 0.16 * (value - 0.5)
+                        highlight = sheen * (0.08 + 0.1 * complexity * max(0, bands))
                     } else if complexity > 0 {
                         value += complexity * 0.045 * sin(value * 6 * .pi + phase)
                     }
-                    if !isWaves && !isContours {
+                    if !isWaves && !isContours && !isAurora && !isOrbits && !isPrisms && !isLiquidInk && !isCaustics && !isLiquidMetal && !isDichroicFilm {
                         let centered = 1 - abs(2 * (0...1).clamping(value) - 1)
                         value = value * (1 - symmetry) + centered * symmetry
                     }

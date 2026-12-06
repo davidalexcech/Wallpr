@@ -8,13 +8,13 @@
   · <a href="https://github.com/davidalexcech/Wallpr/actions">Builds</a>
 </p>
 
-Wallpr makes editable Gradient, Waves, and Contours wallpapers. Generate a design, adjust it on the canvas, and export it at the right size for your display.
+Wallpr makes editable Gradient, Waves, Contours, Aurora, Orbits, Prisms, Liquid Ink, Light Caustics, Liquid Metal, and Dichroic Film wallpapers. Generate a design, adjust it on the canvas, and export it at the right size for your display. The newer generators await live visual and performance review.
 
 ## Wallpaper studio preview
 
 The latest published preview is [Wallpr 0.2.1](docs/releases/v0.2.1.md). The current source is prepared as a [1.0.0 review candidate](docs/releases/v1.0.0.md), which has not yet been released.
 
-1. Choose **Gradient**, **Waves**, or **Contours** in the sidebar, then **New Wallpaper** (⌘R). Use the right inspector to edit the shape, colors, and look. Waves bends the gradient into a flowing pattern; Contours turns it into repeating bands.
+1. Choose a generator in the sidebar, then **New Wallpaper** (⌘R). Use the right inspector to edit the shape, colors, and look.
 2. Open **Preview** to check the crop on a MacBook Pro, iPhone, or iPad. Choose **Use This Size** to carry the device size into export.
 3. Choose **Export…** (⌘S) for PNG, JPEG, or HEIF, or **Library → Save to Library…** for an editable copy. JPEG and HEIF use lossy compression.
 

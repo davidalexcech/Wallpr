@@ -59,7 +59,7 @@ enum GradientGeneration {
             GradientStop(id: 0, color: GradientColor(hex: 0x346281), position: 0),
             GradientStop(id: 1, color: GradientColor(hex: 0xB4D6EA), position: 1),
         ], geometry: .linear(start: GradientPoint(x: 0.1, y: 0.4), end: GradientPoint(x: 0.9, y: 0.6)))
-        for id in [GradientGenerator.id, WallpaperGeneration.wavesID, WallpaperGeneration.contoursID] {
+        for id in WallpaperGeneration.generators.map(\.id) {
             let image = try GradientRenderer.image(for: wallpaper, width: 120, height: 80,
                                                    framing: ArtworkTransform(x: 2, y: -2, scale: 0.25), generatorID: id)
             let data = try pixels(in: image)
@@ -107,7 +107,7 @@ enum GradientGeneration {
                           "Full symmetry mirrors the artwork around the canvas center")
             }
         }
-        for id in [WallpaperGeneration.wavesID, WallpaperGeneration.contoursID] {
+        for id in [WallpaperGeneration.wavesID, WallpaperGeneration.contoursID] + WallpaperGeneration.version6IDs + WallpaperGeneration.version7IDs {
             let asymmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80, generatorID: id)
             let symmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80,
                                                        adjustments: WallpaperAdjustments(symmetry: 100), generatorID: id)

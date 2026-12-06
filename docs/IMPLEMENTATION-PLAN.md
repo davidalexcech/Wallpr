@@ -2,10 +2,14 @@
 
 ## Next up
 
-**Verify the updated studio in the live app.** Complete the remaining live-app item in the [acceptance checklist](#acceptance-checklist), and review Waves, HEIF, and the updated Look controls in both appearances. The macOS 14 check was waived by the user.
+**Verify the expanded studio in the live app.** Review the new generators, the generator filter, Waves, HEIF, and the Look controls, and complete the remaining [acceptance checklist](#acceptance-checklist). The macOS 14 check was waived by the user.
+
+Also verify that cancelling startup restoration does not autosave a default wallpaper, and that an export refuses a destination changed after the Save panel closes. The exporter’s destination-change handling is covered by automated checks; the panel and startup workflows still need live review.
 
 ## Implemented
 
+- [x] Implement Liquid Metal and Dichroic Film with the shared editable composition and archive version 7. Automated checks and an unsigned Debug build pass; live and performance review remains below.
+- [x] Implement seeded Aurora, Orbits, Prisms, Liquid Ink, and Light Caustics using the shared editable composition; filter the library by generator. New designs use archive version 6. Automated rendering, persistence, and PNG export checks pass; live and performance review remains below.
 - [x] Generate reproducible Linear, Radial, and Angular gradients with Random or fixed shape selection.
 - [x] Generate seeded Waves from the same editable colors and shapes, with preview, persistence, and export.
 - [x] Generate seeded Contours and expose light/dark tone, complexity, blur, and symmetry. Randomize unlocked grain, complexity, blur, and symmetry on New Wallpaper.
@@ -24,6 +28,10 @@
 
 ## Acceptance checklist
 
+- [x] Run automated checks for generator switching, deterministic rendering, complexity, symmetry, extended artwork, version 6 draft persistence, and PNG export for the five new generators. An unsigned Debug build also passes on macOS 27.2.1 / Apple silicon.
+- [x] Run the same automated generator, version 7 draft, and PNG export checks for Liquid Metal and Dichroic Film, and build the updated app.
+- [ ] Review the seven newer generators at multiple seeds, aspect ratios, Look endpoints, and export sizes; assess their visual behavior and performance against the prototype where practical.
+- [ ] Exercise the generator filter with search, shape, sorting, selection, and library operations in both appearances and with keyboard navigation.
 - [x] Exercise fixed seeds, stop and palette editing, generation actions, locks, undo and redo, and persistence with automated tests.
 - [x] Compare device crops with matching full-size renders and review seed batches at Mac, phone, and tablet proportions.
 - [x] Verify PNG/JPEG profiles and dimensions, cancellation, unchanged files after a failed overwrite, and a 6K export during editing.

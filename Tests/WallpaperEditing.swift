@@ -118,6 +118,19 @@ enum WallpaperEditing {
                   contourImage.dataProvider?.data == contourAgain.dataProvider?.data &&
                   contourImage.dataProvider?.data != sameGradient.dataProvider?.data,
                   "Contours preserves the palette and produces reproducible distinct artwork")
+        for id in WallpaperGeneration.version6IDs + WallpaperGeneration.version7IDs {
+            let design = try require(WallpaperGeneration.switching(source, to: id, seed: 204))
+            let image = try GradientRenderer.image(for: design.gradient, width: 120, height: 80, generatorID: id)
+            let again = try GradientRenderer.image(for: design.gradient, width: 120, height: 80, generatorID: id)
+            let gradient = try GradientRenderer.image(for: design.gradient, width: 120, height: 80)
+            let detailed = try GradientRenderer.image(for: design.gradient, width: 120, height: 80,
+                                                      adjustments: WallpaperAdjustments(complexity: 100), generatorID: id)
+            try check(design.gradient.stops.map(\.color) == currentColors &&
+                      image.dataProvider?.data == again.dataProvider?.data &&
+                      image.dataProvider?.data != gradient.dataProvider?.data &&
+                      image.dataProvider?.data != detailed.dataProvider?.data,
+                      "\(id) preserves colors, renders reproducible distinct artwork, and responds to complexity")
+        }
         let radialFixture = ColorCompatibleGenerator(id: "test-radial", accepts: { $0 == currentColors }, generate: { seed, stops in
             GradientGenerator.vary(stops: stops, seed: seed, selection: .radial)
         })
@@ -397,20 +410,39 @@ enum WallpaperEditing {
                                                   warp: contours.warp, extraWarps: contours.extraWarps)
         try check(multiple.dataProvider?.data != bent.dataProvider?.data, "A second bend changes the artwork")
 
-        let futureArchive = Data(#"{"version":6}"#.utf8)
+        for id in WallpaperGeneration.version6IDs {
+            var design = contours
+            design.generatorID = id
+            try await library.saveActive(design)
+            let archive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: draftFile)) as? [String: Any])
+            let restored = try await library.active()
+            try check(archive["version"] as? Int == 6 && restored == design,
+                      "\(id) uses version 6 and survives draft restoration")
+        }
+        for id in WallpaperGeneration.version7IDs {
+            var design = contours
+            design.generatorID = id
+            try await library.saveActive(design)
+            let archive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: draftFile)) as? [String: Any])
+            let restored = try await library.active()
+            try check(archive["version"] as? Int == 7 && restored == design,
+                      "\(id) uses version 7 and survives draft restoration")
+        }
+
+        let futureArchive = Data(#"{"version":8}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.save(composition, named: "Future")
             throw Failure(description: "An unsupported library version was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(6) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(8) {}
         do {
             _ = try await library.duplicate(original.id)
             throw Failure(description: "An unsupported library version was duplicated")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(6) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(8) {}
         do {
             _ = try await library.delete(UUID())
             throw Failure(description: "An unsupported library version was modified")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(6) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(8) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected save leaves the library file intact")
     }
 
@@ -441,12 +473,12 @@ enum WallpaperEditing {
 
         await reopenedDrafts.flush()
         let file = directory.appending(path: "active-wallpaper.json")
-        let futureArchive = Data(#"{"version":6}"#.utf8)
+        let futureArchive = Data(#"{"version":8}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.saveActive(edited)
             throw Failure(description: "An unsupported active wallpaper was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(6) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(8) {}
         try check(Data(contentsOf: file) == futureArchive, "A new draft leaves an unsupported saved draft intact")
     }
 

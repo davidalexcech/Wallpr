@@ -44,8 +44,16 @@ final class WallpaperExportSession: ObservableObject {
                 return
             }
             let request = WallpaperExportRequest(composition: composition, size: size, format: options.format)
-            remember(size, options.format)
-            start(request, url: url)
+            do {
+                // Capture the approved destination before handing work to the background task.
+                let destination = try WallpaperExportDestination(url: url)
+                remember(size, options.format)
+                start(request, destination: destination)
+            } catch {
+                url.stopAccessingSecurityScopedResource()
+                isBusy = false
+                errorMessage = error.localizedDescription
+            }
         }
 
         if let window {
@@ -63,12 +71,13 @@ final class WallpaperExportSession: ObservableObject {
 
     func dismissResult() { exportedURL = nil }
 
-    private func start(_ request: WallpaperExportRequest, url: URL) {
+    private func start(_ request: WallpaperExportRequest, destination: WallpaperExportDestination) {
+        let url = destination.url
         isExporting = true
         AccessibilityNotification.Announcement("Exporting wallpaper.").post()
         let worker = Task.detached(priority: .userInitiated) {
             defer { url.stopAccessingSecurityScopedResource() }
-            try WallpaperExporter.write(request, to: WallpaperExportDestination(url: url))
+            try WallpaperExporter.write(request, to: destination)
         }
         self.worker = worker
         Task {

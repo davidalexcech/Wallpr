@@ -21,6 +21,7 @@ struct WallpaperLibraryView: View {
     @State private var search = ""
     @State private var sortOrder: SortOrder = .newest
     @State private var shapeFilter: ShapeFilter = .all
+    @State private var generatorFilter = ""
     @State private var renameTarget: SavedWallpaper?
     @State private var renameText = ""
     @State private var deleteTarget: SavedWallpaper?
@@ -35,6 +36,7 @@ struct WallpaperLibraryView: View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = (entries ?? []).filter {
             (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) &&
+            (generatorFilter.isEmpty || $0.composition.generatorID == generatorFilter) &&
             (shapeFilter == .all || $0.composition.gradient.geometry.shape.rawValue == shapeFilter.rawValue.lowercased())
         }
         return matches.sorted { left, right in
@@ -66,6 +68,15 @@ struct WallpaperLibraryView: View {
                         HStack {
                             TextField("Search wallpapers", text: $search)
                                 .textFieldStyle(.roundedBorder)
+                            Picker("Generator", selection: $generatorFilter) {
+                                Text("All Generators").tag("")
+                                ForEach(WallpaperGeneration.generators, id: \.id) { generator in
+                                    Text(WallpaperGeneration.name(for: generator.id)).tag(generator.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .accessibilityLabel("Filter by generator")
+                            .fixedSize()
                             Picker("Shape", selection: $shapeFilter) {
                                 ForEach(ShapeFilter.allCases, id: \.self) { filter in
                                     Text(filter.rawValue).tag(filter)
@@ -84,7 +95,7 @@ struct WallpaperLibraryView: View {
                         .padding(12)
                         if filteredEntries.isEmpty {
                             ContentUnavailableView("No Matching Wallpapers", systemImage: "magnifyingglass",
-                                                   description: Text("Try a different search or shape."))
+                                                   description: Text("Try a different search, generator, or shape."))
                         } else {
                         List(filteredEntries, selection: $selected) { entry in
                             HStack(spacing: 10) {
@@ -147,7 +158,7 @@ struct WallpaperLibraryView: View {
             }
             .padding(14)
         }
-        .frame(width: 640, height: 380)
+        .frame(width: 740, height: 380)
         .task {
             do {
                 entries = try await WallpaperLibrary.shared.entries()

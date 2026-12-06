@@ -28,6 +28,12 @@ Geometry uses coordinates measured from the top left of the reference canvas. A 
 
 Waves and Contours use the same editable gradient payload and deterministic seed-based coordinate warps. Axis offsets are calculated per row and column rather than per pixel; Waves draws flowing ribbons and Contours adds repeating bands. Gradient ramps repeat by reflection beyond their original bounds. Complexity controls detail. Symmetry changes the ramp for Gradient, the wave balance for Waves, and the band geometry for Contours. Blur applies a Gaussian blur scaled to the viewport and output resolution; grain is applied afterward. Up to eight editable Bend points apply local displacements before projection. Light and Dark remap palette luminance; opening older brightness-based designs selects a tone and can change their appearance.
 
+Aurora uses a seeded, folded luminous curtain; Orbits uses elliptical rings and highlights. Both use the same gradient geometry, palette, Look and Bend settings. Symmetry reduces the Aurora sweep and makes the Orbits more circular. These native interpretations await visual and performance verification against the prototype.
+
+Prisms adds angular facets and a highlighted ridge; Liquid Ink uses a seeded swirl and ribbons; Light Caustics combines two oscillating fields with bright interference lines. Complexity changes their detail, while symmetry reduces their directional distortion. They share the same editable payload and await visual and performance verification.
+
+Liquid Metal adds warped reflections and glare, and Dichroic Film uses curved color bands and sheen. They are native interpretations sharing the same payload and controls, not pixel-equivalent transfers of the Python styles.
+
 Export captures the composition when it opens the Save panel. PNG is lossless; JPEG and HEIF use Image I/O lossy encoding. The chosen size and format complete that request. The worker writes to a staging directory on the destination volume, checks cancellation before installation, and installs the completed image with an atomic rename. Creation at a new path uses an exclusive rename to protect a destination that appears during export. HEIF encoding requires access to the system encoder; a restricted sandbox can prevent the command-line regression test from encoding it.
 
 ## Saved data
@@ -36,8 +42,8 @@ The library actor serializes file work within the app. It writes versioned JSON 
 
 Keep old field defaults and version checks when changing the schema. Prototype history has a separate read-only decoder and retains its original catalog indices. [Legacy data and fixtures](../checklists/PYTHON-MIGRATION.md#reproduce-the-baseline)
 
-Version 1 remains in use for Gradient-only data without HEIF or new Look settings. A library or draft containing Waves or HEIF uses at least version 2. Contours, tone, blur, complexity, symmetry, or their locks require version 3. A custom Bend requires version 4; multiple bends require version 5. Older builds reject newer archives rather than silently misinterpreting them; current builds read versions 1–5 and refuse unknown versions.
+Version 1 remains in use for Gradient-only data without HEIF or new Look settings. A library or draft containing Waves or HEIF uses at least version 2. Contours, tone, blur, complexity, symmetry, or their locks require version 3. A custom Bend requires version 4; multiple bends require version 5. Aurora, Orbits, Prisms, Liquid Ink, and Light Caustics require version 6; Liquid Metal and Dichroic Film require version 7. Older builds reject newer archives rather than silently misinterpreting them; current builds read versions 1–7 and refuse unknown versions.
 
 ## Adding a generator
 
-Gradient, Waves, and Contours share the gradient payload in `WallpaperComposition` and the generation catalog. Extend the payload, decoder, and renderer together when introducing a generator with different data. Exercise it through the sidebar, shared generation actions, save and reopen, preview, and export. Use fixtures to check old archives and color compatibility.
+All current generators share the gradient payload in `WallpaperComposition` and the generation catalog. Extend the payload, decoder, and renderer together when introducing a generator with different data. Exercise it through the sidebar, shared generation actions, save and reopen, preview, and export. Use fixtures to check old archives and color compatibility.

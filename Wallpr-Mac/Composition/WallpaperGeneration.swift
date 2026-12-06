@@ -25,22 +25,32 @@ struct ColorCompatibleGenerator: Sendable {
 enum WallpaperGeneration {
     static let wavesID = "waves"
     static let contoursID = "contours"
-    static let generators = [
-        ColorCompatibleGenerator(id: GradientGenerator.id, accepts: { $0.count >= 2 }, generate: { seed, stops in
+    static let auroraID = "aurora"
+    static let orbitsID = "orbits"
+    static let prismsID = "prisms"
+    static let liquidInkID = "liquid-ink"
+    static let causticsID = "caustics"
+    static let liquidMetalID = "liquid-metal"
+    static let dichroicFilmID = "dichroic-film"
+    static let version6IDs = [auroraID, orbitsID, prismsID, liquidInkID, causticsID]
+    static let version7IDs = [liquidMetalID, dichroicFilmID]
+    static let generators = ([GradientGenerator.id, wavesID, contoursID] + version6IDs + version7IDs).map { id in
+        ColorCompatibleGenerator(id: id, accepts: { $0.count >= 2 }, generate: { seed, stops in
             GradientGenerator.vary(stops: stops, seed: seed)
-        }),
-        ColorCompatibleGenerator(id: wavesID, accepts: { $0.count >= 2 }, generate: { seed, stops in
-            GradientGenerator.vary(stops: stops, seed: seed)
-        }),
-        ColorCompatibleGenerator(id: contoursID, accepts: { $0.count >= 2 }, generate: { seed, stops in
-            GradientGenerator.vary(stops: stops, seed: seed)
-        }),
-    ]
+        })
+    }
 
     static func name(for id: String) -> String {
         switch id {
         case wavesID: "Waves"
         case contoursID: "Contours"
+        case auroraID: "Aurora"
+        case orbitsID: "Orbits"
+        case prismsID: "Prisms"
+        case liquidInkID: "Liquid Ink"
+        case causticsID: "Light Caustics"
+        case liquidMetalID: "Liquid Metal"
+        case dichroicFilmID: "Dichroic Film"
         default: "Gradient"
         }
     }

@@ -22,6 +22,13 @@ struct ContentView: View {
                     generatorRow(GradientGenerator.id, symbol: "circle.lefthalf.filled")
                     generatorRow(WallpaperGeneration.wavesID, symbol: "water.waves")
                     generatorRow(WallpaperGeneration.contoursID, symbol: "mountain.2")
+                    generatorRow(WallpaperGeneration.auroraID, symbol: "sparkles")
+                    generatorRow(WallpaperGeneration.orbitsID, symbol: "circle.dotted")
+                    generatorRow(WallpaperGeneration.prismsID, symbol: "triangle")
+                    generatorRow(WallpaperGeneration.liquidInkID, symbol: "drop")
+                    generatorRow(WallpaperGeneration.causticsID, symbol: "sun.max")
+                    generatorRow(WallpaperGeneration.liquidMetalID, symbol: "drop.fill")
+                    generatorRow(WallpaperGeneration.dichroicFilmID, symbol: "sparkle")
                 } header: {
                     Text("Generators")
                         .foregroundStyle(appearance == .dark ? Color(white: 0.82) : Color(white: 0.28))
@@ -94,6 +101,7 @@ struct ContentView: View {
         }
         .task {
             await editor.restoreDraft()
+            guard !Task.isCancelled else { return }
             if editor.composition.adjustments.tone == nil {
                 editor.change("Set Tone", undo: nil) {
                     $0.adjustments.tone = $0.adjustments.brightness < 0 ? .dark : .light

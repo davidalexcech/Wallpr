@@ -17,12 +17,30 @@ enum WallpaperExportChecks {
             geometry: .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5))
         ), shapeSelection: .linear)
         try checkFormats(wallpaper, directory: directory)
+        try checkGeneratorExports(wallpaper, directory: directory)
         try await checkCancellation(wallpaper, directory: directory)
         var blurred = wallpaper
         blurred.adjustments.blur = 20
         blurred.adjustments.grain = 18
         try await checkLargeSnapshot(blurred, directory: directory)
         print("Passed sRGB PNG, JPEG and HEIF, device and custom dimensions, atomic replacement, cancellation, and a blurred 6K export during editing")
+    }
+
+    private static func checkGeneratorExports(_ composition: WallpaperComposition, directory: URL) throws {
+        let size = WallpaperSize(width: 192, height: 120)
+        for id in WallpaperGeneration.version6IDs + WallpaperGeneration.version7IDs {
+            var design = composition
+            design.generatorID = id
+            design.adjustments = WallpaperAdjustments(complexity: 60, symmetry: 35, tone: .dark)
+            let url = directory.appending(path: "\(id).png")
+            let request = WallpaperExportRequest(composition: design, size: size, format: .png)
+            try WallpaperExporter.write(request, to: WallpaperExportDestination(url: url))
+            let exported = try load(url, size: size, format: .png)
+            let rendered = try GradientRenderer.image(for: design.gradient, width: size.width, height: size.height,
+                                                      adjustments: design.adjustments, viewport: size, generatorID: id)
+            try check(pixel(exported, fractionX: 0.37, fractionY: 0.62) ==
+                      pixel(rendered, fractionX: 0.37, fractionY: 0.62), "\(id) PNG preserves rendered pixels")
+        }
     }
 
     private static func checkFormats(_ composition: WallpaperComposition, directory: URL) throws {
