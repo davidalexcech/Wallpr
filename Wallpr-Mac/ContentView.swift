@@ -29,6 +29,12 @@ struct ContentView: View {
                     generatorRow(WallpaperGeneration.causticsID, symbol: "sun.max")
                     generatorRow(WallpaperGeneration.liquidMetalID, symbol: "drop.fill")
                     generatorRow(WallpaperGeneration.dichroicFilmID, symbol: "sparkle")
+                    generatorRow(WallpaperGeneration.layeredPaperID, symbol: "square.3.layers.3d")
+                    generatorRow(WallpaperGeneration.magneticFieldsID, symbol: "lines.measurement.horizontal")
+                    generatorRow(WallpaperGeneration.glassArcsID, symbol: "circle.lefthalf.striped.horizontal")
+                    generatorRow(WallpaperGeneration.planetsID, symbol: "globe.americas")
+                    generatorRow(WallpaperGeneration.starfieldID, symbol: "sparkles")
+                    generatorRow(WallpaperGeneration.earthID, symbol: "globe.europe.africa")
                 } header: {
                     Text("Generators")
                         .foregroundStyle(appearance == .dark ? Color(white: 0.82) : Color(white: 0.28))

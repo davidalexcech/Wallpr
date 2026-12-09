@@ -6,7 +6,7 @@
 
 | Task | Entry point | Regression checks |
 | --- | --- | --- |
-| Window, toolbar, and canvas | [ContentView](../Wallpr-Mac/ContentView.swift) → [EditorCanvas](../Wallpr-Mac/Editor/EditorCanvas.swift) | [WallpaperEditing](../Tests/WallpaperEditing.swift) and the [hands-on checks](IMPLEMENTATION-PLAN.md#acceptance-checklist) |
+| Window, toolbar, and canvas | [ContentView](../Wallpr-Mac/ContentView.swift) → [EditorCanvas](../Wallpr-Mac/Editor/EditorCanvas.swift) | [WallpaperEditing](../Tests/WallpaperEditing.swift) and the [hands-on checks](IMPLEMENTATION-PLAN.md#live-acceptance-checks) |
 | State, undo, and generation | [WallpaperEditor](../Wallpr-Mac/Editor/WallpaperEditor.swift) → [WallpaperGeneration](../Wallpr-Mac/Composition/WallpaperGeneration.swift) | [WallpaperEditing](../Tests/WallpaperEditing.swift) |
 | Gradient pixels and device previews | [GradientRenderer](../Wallpr-Mac/Gradient/GradientRenderer.swift) and [WallpaperSize](../Wallpr-Mac/Composition/WallpaperSize.swift) | [GradientGeneration](../Tests/GradientGeneration.swift) |
 | Export | [WallpaperExportSession and save panel](../Wallpr-Mac/Export/WallpaperExportPanel.swift) → [WallpaperExporter](../Wallpr-Mac/Export/WallpaperExporter.swift) | [WallpaperExportChecks](../Tests/WallpaperExportChecks.swift) |
@@ -36,13 +36,17 @@ Liquid Metal adds warped reflections and glare, and Dichroic Film uses curved co
 
 Export captures the composition when it opens the Save panel. PNG is lossless; JPEG and HEIF use Image I/O lossy encoding. The chosen size and format complete that request. The worker writes to a staging directory on the destination volume, checks cancellation before installation, and installs the completed image with an atomic rename. Creation at a new path uses an exclusive rename to protect a destination that appears during export. HEIF encoding requires access to the system encoder; a restricted sandbox can prevent the command-line regression test from encoding it.
 
+Layered Paper renders stacked bands with cut-edge shadows; Magnetic Fields draws lines around a pair of poles. Both use the shared palette and shape, with complexity and symmetry affecting their patterns. They await live visual and performance review.
+
+Glass Arcs renders translucent-looking overlapping rims. The three space styles share a deterministic artwork-space star field; Planets & Stars adds one to three seeded bodies, and Earth from Orbit uses a procedural surface rather than a geographic texture. These are initial interpretations: the prototype's editable individual objects, geographic Earth imagery, and creation-complexity rules are not implemented. They await visual and performance review.
+
 ## Saved data
 
 The library actor serializes file work within the app. It writes versioned JSON under the sandbox’s Application Support folder. `wallpaper-library.json` holds named snapshots and `active-wallpaper.json` holds the latest draft. [WallpaperDrafts](../Wallpr-Mac/Library/WallpaperDrafts.swift) coalesces rapid saves, and the app delegate drains pending writes on normal quit.
 
 Keep old field defaults and version checks when changing the schema. Prototype history has a separate read-only decoder and retains its original catalog indices. [Legacy data and fixtures](../checklists/PYTHON-MIGRATION.md#reproduce-the-baseline)
 
-Version 1 remains in use for Gradient-only data without HEIF or new Look settings. A library or draft containing Waves or HEIF uses at least version 2. Contours, tone, blur, complexity, symmetry, or their locks require version 3. A custom Bend requires version 4; multiple bends require version 5. Aurora, Orbits, Prisms, Liquid Ink, and Light Caustics require version 6; Liquid Metal and Dichroic Film require version 7. Older builds reject newer archives rather than silently misinterpreting them; current builds read versions 1–7 and refuse unknown versions.
+Version 1 remains in use for Gradient-only data without HEIF or new Look settings. A library or draft containing Waves or HEIF uses at least version 2. Contours, tone, blur, complexity, symmetry, or their locks require version 3. A custom Bend requires version 4; multiple bends require version 5. Aurora, Orbits, Prisms, Liquid Ink, and Light Caustics require version 6; Liquid Metal and Dichroic Film require version 7. Older builds reject newer archives rather than silently misinterpreting them; Layered Paper and Magnetic Fields require version 8. Glass Arcs and the space styles require version 9. Current builds read versions 1–9 and refuse unknown versions.
 
 ## Adding a generator
 

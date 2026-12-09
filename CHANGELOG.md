@@ -1,6 +1,13 @@
 # Changelog
 
-## [1.0.0](docs/releases/v1.0.0.md) — In Review
+## [1.1.0](docs/releases/v1.1.0.md) — Draft
+
+- Add thirteen native generator interpretations: Aurora, Orbits, Prisms, Liquid Ink, Light Caustics, Liquid Metal, Dichroic Film, Layered Paper, Magnetic Fields, Glass Arcs, Planets & Stars, Starfield, and Earth from Orbit.
+- Filter the library by generator and use shared palette and Look controls with the new styles.
+- Save new generator designs in versioned archives and retain support for older library and draft versions.
+- Add rendering, persistence, export, magnetic seam, and seeded star-density checks. Live visual and performance review remains open.
+
+## [1.0.0](docs/releases/v1.0.0.md) — Released
 
 - Add a macOS app icon and multiple editable Bend points. Rework Waves into flowing ribbons and extend patterns beyond their original bounds.
 - Move editing controls into a right inspector, add an experimental canvas Bend tool, and apply grain over blur.

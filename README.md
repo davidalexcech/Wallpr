@@ -8,11 +8,11 @@
   · <a href="https://github.com/davidalexcech/Wallpr/actions">Builds</a>
 </p>
 
-Wallpr makes editable Gradient, Waves, Contours, Aurora, Orbits, Prisms, Liquid Ink, Light Caustics, Liquid Metal, and Dichroic Film wallpapers. Generate a design, adjust it on the canvas, and export it at the right size for your display. The newer generators await live visual and performance review.
+Wallpr makes editable Gradient, Waves, Contours, Aurora, Orbits, Prisms, Liquid Ink, Light Caustics, Liquid Metal, Dichroic Film, Layered Paper, Magnetic Fields, Glass Arcs, Planets & Stars, Starfield, and Earth from Orbit wallpapers. Generate a design, adjust it on the canvas, and export it at the right size for your display. The newer generators await live visual and performance review.
 
 ## Wallpaper studio preview
 
-The latest published preview is [Wallpr 0.2.1](docs/releases/v0.2.1.md). The current source is prepared as a [1.0.0 review candidate](docs/releases/v1.0.0.md), which has not yet been released.
+The latest published release is [Wallpr 1.0.0](docs/releases/v1.0.0.md). The current source is prepared for the [1.1.0 draft](docs/releases/v1.1.0.md).
 
 1. Choose a generator in the sidebar, then **New Wallpaper** (⌘R). Use the right inspector to edit the shape, colors, and look.
 2. Open **Preview** to check the crop on a MacBook Pro, iPhone, or iPad. Choose **Use This Size** to carry the device size into export.
@@ -31,5 +31,5 @@ The preview targets Apple silicon Macs running macOS 14 or later. Each release d
 ## Project documentation
 
 - Navigate the source and understand state, rendering, storage, and export. [Code guide](docs/ARCHITECTURE.md)
-- See what’s implemented, what still needs checking, and what comes next. [Implementation plan](docs/IMPLEMENTATION-PLAN.md)
+- See outstanding verification, refinements, and future work. [Implementation plan](docs/IMPLEMENTATION-PLAN.md)
 - Build, test, or prepare a release. [Build recipe](.agents/skills/macos-build-test/SKILL.md) · [Release checklist](checklists/RELEASE.md)

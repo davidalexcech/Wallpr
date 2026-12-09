@@ -38,20 +38,9 @@ bash scripts/test-history.sh
 
 To run the legacy app, extract the archive to a separate local folder, then run `bash Launch.command` from the extracted `GradientStudio` directory. Keep the local prototype archive and source history available for future fixture comparisons.
 
-## Style research for future generators
+## Prototype style reference
 
-This catalog records the prototype's rendering behavior and guides future native work. All prototype styles support whole-composition editing.
-
-## Native transfer plan
-
-- [x] Inventory the prototype and capture sanitized history fixtures. The native history browser is read-only; it does not convert prototype wallpapers to editable native designs.
-- [ ] Verify native Waves and Contours against the catalog and document differences in appearance and editing behavior.
-- [ ] Verify the newly implemented Aurora, Orbits, Prisms, Liquid Ink, and Light Caustics generators across seeds, sizes, shared controls, persistence, export, performance, and both appearances. These are native interpretations, not confirmed pixel matches or complete transfers of prototype layers.
-- [ ] Verify the new Liquid Metal and Dichroic Film interpretations against the same criteria, including appearance and performance. They are not confirmed matches for the prototype layers.
-- [ ] Assess Contour Landscapes as a separate transfer, including terrain shading and fine-line legibility, after reviewing the current generators.
-- [ ] Design a separate object data model and migration/versioning approach before transferring Glass Arcs, Layered Paper, Magnetic Fields, or the space styles. Their individual object editing cannot be represented faithfully by the current shared gradient payload.
-- [ ] Evaluate editable history conversion separately: map style-specific data and unsupported controls explicitly, preserve source data, and verify representative real profiles. Confirm asset licensing before transferring Earth imagery.
-- [ ] Evaluate lossless WebP only with a verified encoder; retain the clean-install legacy import smoke test as an outstanding acceptance item.
+All fifteen prototype styles have native interpretations, but those implementations use a shared gradient payload and do not yet reproduce every prototype layer or object-editing capability. This table describes the prototype, not a guarantee of native behavior. See the [implementation plan](../docs/IMPLEMENTATION-PLAN.md) for outstanding work.
 
 | Style | Visual behavior and Complexity response | Individual editing |
 | --- | --- | --- |

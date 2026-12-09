@@ -47,6 +47,8 @@ enum GradientGeneration {
         try checkDither()
         try checkLookAdjustments()
         try checkSymmetry()
+        try checkMagneticFieldSeam()
+        try checkStarCatalogue()
         try checkGrainAfterBlur()
         try checkExtendedArtwork()
         print("Passed fixed seeds, angular center and both sides of the sweep, device preview crops, and dithering")
@@ -66,9 +68,53 @@ enum GradientGeneration {
             for y in stride(from: 0, to: image.height, by: 9) {
                 for x in stride(from: 0, to: image.width, by: 9) {
                     let offset = y * image.bytesPerRow + x * 4
-                    try check(data[offset] > 15 && data[offset + 1] > 15 && data[offset + 2] > 15,
-                              "\(id) fills distant views without black voids")
+                    if WallpaperGeneration.version9IDs.contains(id) && id != WallpaperGeneration.glassArcsID {
+                        try check(data[offset + 3] == 255, "\(id) keeps distant space opaque")
+                    } else {
+                        try check(data[offset] > 15 && data[offset + 1] > 15 && data[offset + 2] > 15,
+                                  "\(id) fills distant views without black voids")
+                    }
                 }
+            }
+        }
+    }
+
+    private static func checkStarCatalogue() throws {
+        var low = 0
+        var high = 0
+        for y in -80..<80 {
+            for x in -80..<80 {
+                // Sample several points per cell to find each fixed star's footprint.
+                for offset in [0.2, 0.5, 0.8] {
+                    let px = (Double(x) + offset) / 65
+                    let py = (Double(y) + offset) / 65
+                    let a = GradientRenderer.starLight(x: px, y: py, seed: 39, complexity: 0)
+                    let b = GradientRenderer.starLight(x: px, y: py, seed: 39, complexity: 1)
+                    try check(a == 0 || a == b, "Increasing star density retains existing stars")
+                    if a > 0 { low += 1 }
+                    if b > 0 { high += 1 }
+                }
+            }
+        }
+        try check(low > 0 && high > low * 3, "Complexity increases star density")
+    }
+
+    private static func checkMagneticFieldSeam() throws {
+        let wallpaper = GradientWallpaper(seed: 719, stops: [
+            GradientStop(id: 0, color: GradientColor(hex: 0x204080), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0xE0C080), position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5)))
+        // Intermediate complexity must also join across the angle branch cut between the poles.
+        for complexity in [0.0, 37.0, 100.0] {
+            let image = try GradientRenderer.image(for: wallpaper, width: 400, height: 400,
+                adjustments: WallpaperAdjustments(complexity: complexity, symmetry: 100),
+                viewport: WallpaperCanvas.size, generatorID: WallpaperGeneration.magneticFieldsID)
+            let data = try pixels(in: image)
+            let above = 199 * image.bytesPerRow + 200 * 4
+            let below = 200 * image.bytesPerRow + 200 * 4
+            for channel in 0..<3 {
+                try check(abs(Int(data[above + channel]) - Int(data[below + channel])) <= 2,
+                          "Magnetic field lines join across the pole axis at complexity \(complexity)")
             }
         }
     }
@@ -107,7 +153,7 @@ enum GradientGeneration {
                           "Full symmetry mirrors the artwork around the canvas center")
             }
         }
-        for id in [WallpaperGeneration.wavesID, WallpaperGeneration.contoursID] + WallpaperGeneration.version6IDs + WallpaperGeneration.version7IDs {
+        for id in [WallpaperGeneration.wavesID, WallpaperGeneration.contoursID] + WallpaperGeneration.version6IDs + WallpaperGeneration.version7IDs + WallpaperGeneration.version8IDs + WallpaperGeneration.version9IDs {
             let asymmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80, generatorID: id)
             let symmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80,
                                                        adjustments: WallpaperAdjustments(symmetry: 100), generatorID: id)

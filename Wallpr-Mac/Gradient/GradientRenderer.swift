@@ -55,6 +55,13 @@ enum GradientRenderer {
         let isCaustics = generatorID == WallpaperGeneration.causticsID
         let isLiquidMetal = generatorID == WallpaperGeneration.liquidMetalID
         let isDichroicFilm = generatorID == WallpaperGeneration.dichroicFilmID
+        let isLayeredPaper = generatorID == WallpaperGeneration.layeredPaperID
+        let isMagneticFields = generatorID == WallpaperGeneration.magneticFieldsID
+        let isGlassArcs = generatorID == WallpaperGeneration.glassArcsID
+        let isPlanets = generatorID == WallpaperGeneration.planetsID
+        let isStarfield = generatorID == WallpaperGeneration.starfieldID
+        let isEarth = generatorID == WallpaperGeneration.earthID
+        let isSpace = isPlanets || isStarfield || isEarth
         let complexity = adjustments.complexity / 100
         let symmetry = adjustments.symmetry / 100
         let prismOffset = 0.12 * sin(phase)
@@ -93,6 +100,8 @@ enum GradientRenderer {
                     }
                     var value = basePosition(px, py)
                     var highlight = 0.0
+                    var shadow = 0.0
+                    var spaceLight = 0.0
                     if isContours {
                         let dx = (px / canvasWidth - 0.5) * WallpaperCanvas.aspect
                         let dy = py / canvasHeight - 0.5
@@ -178,10 +187,117 @@ enum GradientRenderer {
                         let sheen = max(0, 1 - abs(curve) * 2)
                         value = 0.5 + 0.32 * bands + 0.16 * (value - 0.5)
                         highlight = sheen * (0.08 + 0.1 * complexity * max(0, bands))
+                    } else if isLayeredPaper {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = point.y - 0.5
+                        // Each quantized band is a sheet, with a narrow shadow below its cut edge.
+                        let curve = y + (1 - 0.75 * symmetry) * (0.12 * sin(x * 3 + phase) +
+                            0.04 * complexity * sin(x * 7 - phase))
+                        let layers = curve * (4 + 5 * complexity) + phase / (2 * .pi)
+                        let edge = layers - floor(layers)
+                        value = 0.18 + 0.14 * floor(layers) + 0.18 * value
+                        shadow = 0.20 * exp(-edge * 16)
+                        highlight = 0.045 * exp(-edge * 35)
+                    } else if isMagneticFields {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = point.y - 0.5
+                        // Difference of angles around two poles traces continuous dipole field lines.
+                        let skew = (1 - symmetry) * 0.18 * sin(phase)
+                        let angle = atan2(y - skew, x + 0.3) - atan2(y + skew, x - 0.3)
+                        let lines = cos(angle * (4 + (8 * complexity).rounded()))
+                        let filament = pow(max(0, lines), 12)
+                        value = 0.22 + 0.42 * value + 0.18 * lines
+                        highlight = filament * 0.24
+                    } else if isGlassArcs {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = point.y - 0.5
+                        var glass = 0.0
+                        var rim = 0.0
+                        for index in 0..<4 {
+                            let i = Double(index)
+                            let cx = (i - 1.5) * 0.22 * (1 - 0.6 * symmetry) + 0.1 * sin(phase + i)
+                            let cy = (i - 1.5) * 0.09
+                            let radius = hypot((x - cx) * (1.0 + i * 0.12), (y - cy) * 1.5)
+                            let edge = abs(radius - (0.27 + i * 0.055))
+                            let strength = index < 2 ? 1.0 : complexity
+                            glass += strength * max(0, 1 - edge * 6) * 0.12
+                            rim += strength * exp(-edge * 65) * 0.1
+                        }
+                        value = 0.2 + 0.55 * value + glass
+                        highlight = min(0.7, rim)
+                    } else if isSpace {
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
+                        let y = point.y - 0.5
+                        let band = y + (1 - symmetry) * (0.22 * x + 0.08 * sin(x * 4 + phase))
+                        let nebula = exp(-band * band * 18) * (0.12 + 0.10 * complexity)
+                        value = 0.2 + 0.35 * value + nebula
+                        shadow = 0.76 - nebula
+                        spaceLight = starLight(x: x, y: y, seed: wallpaper.seed, complexity: complexity)
+                        if isPlanets || isEarth {
+                            let cx = isEarth ? 0.0 : 0.12 * sin(phase)
+                            let cy = isEarth ? 0.0 : 0.05 * cos(phase)
+                            let radius = isEarth ? 0.32 : 0.25
+                            let dx = (x - cx) / radius
+                            let dy = (y - cy) / radius
+                            let distance = hypot(dx, dy)
+                            if distance < 1 {
+                                let z = sqrt(max(0, 1 - distance * distance))
+                                let illumination = max(0.12, min(1, 0.35 + 0.65 * (z * 0.8 - dx * 0.5 - dy * 0.3)))
+                                if isEarth {
+                                    // Procedural land and clouds avoid dependence on external texture assets.
+                                    let longitude = atan2(dx, max(0.001, z)) + phase
+                                    let latitude = asin((-1...1).clamping(dy))
+                                    let terrain = sin(longitude * 3 + sin(latitude * 5)) +
+                                        0.55 * sin(longitude * 7 - latitude * 8) + 0.3 * cos(longitude * 13 + latitude * 11)
+                                    let land = terrain > 0.42 ? 1.0 : 0.0
+                                    let clouds = max(0, sin(longitude * 12 + sin(latitude * 9) * 2 + phase) - 0.72)
+                                    value = 0.18 + 0.48 * land + 0.18 * abs(latitude) / (.pi / 2)
+                                    shadow = 1 - illumination * (0.68 + 0.22 * z)
+                                    spaceLight = clouds * illumination * 0.5
+                                } else {
+                                    let bands = sin(dy * (15 + 10 * complexity) + 2 * sin(dx * 5 + phase))
+                                    value = 0.35 + 0.24 * bands + 0.18 * value
+                                    shadow = 1 - illumination * 0.85
+                                    spaceLight = 0
+                                }
+                            } else if isEarth {
+                                spaceLight += exp(-abs(distance - 1) * 28) * 0.22
+                            } else {
+                                let ring = abs((y - cy) / radius + 0.18 * dx)
+                                if abs(dx) < 1.65 && ring < 0.10 && (distance >= 1 || dy > 0) {
+                                    spaceLight += (1 - ring / 0.10) * 0.25
+                                }
+                            }
+                        }
+                        if isPlanets {
+                            // Extra bodies are fixed by seed, so changing detail never moves them.
+                            let count = 1 + Int(wallpaper.seed % 3)
+                            if count > 1 {
+                                for index in 1..<count {
+                                    let i = Double(index)
+                                    let moonX = -0.46 + 0.26 * (i - 1) + 0.08 * sin(phase + i)
+                                    let moonY = -0.25 + 0.43 * (i - 1)
+                                    let moonRadius = 0.075 + 0.015 * i
+                                    let mx = (x - moonX) / moonRadius
+                                    let my = (y - moonY) / moonRadius
+                                    let distance = hypot(mx, my)
+                                    if distance < 1 {
+                                        let z = sqrt(max(0, 1 - distance * distance))
+                                        value = 0.35 + 0.18 * sin(my * 12 + phase + i) + 0.12 * value
+                                        shadow = 1 - max(0.1, min(0.9, 0.25 + 0.6 * z - 0.3 * mx))
+                                        spaceLight = 0
+                                    }
+                                }
+                            }
+                        }
                     } else if complexity > 0 {
                         value += complexity * 0.045 * sin(value * 6 * .pi + phase)
                     }
-                    if !isWaves && !isContours && !isAurora && !isOrbits && !isPrisms && !isLiquidInk && !isCaustics && !isLiquidMetal && !isDichroicFilm {
+                    if !isWaves && !isContours && !isAurora && !isOrbits && !isPrisms && !isLiquidInk && !isCaustics && !isLiquidMetal && !isDichroicFilm && !isLayeredPaper && !isMagneticFields && !isGlassArcs && !isSpace {
                         let centered = 1 - abs(2 * (0...1).clamping(value) - 1)
                         value = value * (1 - symmetry) + centered * symmetry
                     }
@@ -191,7 +307,8 @@ enum GradientRenderer {
                     let index = Int(sample)
                     let fraction = sample - Double(index)
                     let base = ramp[index] + (ramp[min(index + 1, ramp.count - 1)] - ramp[index]) * fraction
-                    let color = base + (SIMD3(repeating: 1) - base) * highlight
+                    let shaded = base * (1 - shadow)
+                    let color = shaded + (SIMD3(repeating: 1) - shaded) * min(1, highlight + spaceLight)
                     let noise = noise(x: x, row: noiseRow)
                     let dither = noise + (adjustments.blur == 0 ? grain : 0) * (noise - 0.5)
                     buffer[offset] = quantize(color.x, offset: dither)
@@ -248,6 +365,26 @@ enum GradientRenderer {
             throw RenderError.imageCreationFailed
         }
         return finalImage
+    }
+
+    // Stable artwork-space cells keep the star catalogue fixed across preview and export sizes.
+    static func starLight(x: Double, y: Double, seed: UInt64, complexity: Double) -> Double {
+        let scale = 65.0
+        let sx = x * scale
+        let sy = y * scale
+        let ix = Int64(floor(sx))
+        let iy = Int64(floor(sy))
+        var hash = UInt64(bitPattern: ix) &* 0x9E3779B97F4A7C15 ^ UInt64(bitPattern: iy) &* 0xBF58476D1CE4E5B9 ^ seed
+        hash = (hash ^ (hash >> 30)) &* 0xBF58476D1CE4E5B9
+        hash = (hash ^ (hash >> 27)) &* 0x94D049BB133111EB
+        hash ^= hash >> 31
+        let selection = Double(hash & 0xFFFF) / 65535
+        guard selection < 0.025 + 0.22 * complexity else { return 0 }
+        let fx = Double((hash >> 16) & 255) / 255
+        let fy = Double((hash >> 24) & 255) / 255
+        let distance = hypot(sx - floor(sx) - fx, sy - floor(sy) - fy)
+        let brightness = 0.35 + 0.65 * Double((hash >> 32) & 255) / 255
+        return brightness * max(0, 1 - distance * 5)
     }
 
     private static func tonalColor(_ color: GradientColor, tone: WallpaperTone) -> GradientColor {

@@ -32,9 +32,17 @@ enum WallpaperGeneration {
     static let causticsID = "caustics"
     static let liquidMetalID = "liquid-metal"
     static let dichroicFilmID = "dichroic-film"
+    static let layeredPaperID = "layered-paper"
+    static let magneticFieldsID = "magnetic-fields"
+    static let glassArcsID = "glass-arcs"
+    static let planetsID = "planets-and-stars"
+    static let starfieldID = "starfield"
+    static let earthID = "earth-from-orbit"
+    static let version9IDs = [glassArcsID, planetsID, starfieldID, earthID]
+    static let version8IDs = [layeredPaperID, magneticFieldsID]
     static let version6IDs = [auroraID, orbitsID, prismsID, liquidInkID, causticsID]
     static let version7IDs = [liquidMetalID, dichroicFilmID]
-    static let generators = ([GradientGenerator.id, wavesID, contoursID] + version6IDs + version7IDs).map { id in
+    static let generators = ([GradientGenerator.id, wavesID, contoursID] + version6IDs + version7IDs + version8IDs + version9IDs).map { id in
         ColorCompatibleGenerator(id: id, accepts: { $0.count >= 2 }, generate: { seed, stops in
             GradientGenerator.vary(stops: stops, seed: seed)
         })
@@ -51,6 +59,12 @@ enum WallpaperGeneration {
         case causticsID: "Light Caustics"
         case liquidMetalID: "Liquid Metal"
         case dichroicFilmID: "Dichroic Film"
+        case layeredPaperID: "Layered Paper"
+        case magneticFieldsID: "Magnetic Fields"
+        case glassArcsID: "Glass Arcs"
+        case planetsID: "Planets & Stars"
+        case starfieldID: "Starfield"
+        case earthID: "Earth from Orbit"
         default: "Gradient"
         }
     }

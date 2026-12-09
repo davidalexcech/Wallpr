@@ -28,7 +28,7 @@ enum WallpaperExportChecks {
 
     private static func checkGeneratorExports(_ composition: WallpaperComposition, directory: URL) throws {
         let size = WallpaperSize(width: 192, height: 120)
-        for id in WallpaperGeneration.version6IDs + WallpaperGeneration.version7IDs {
+        for id in WallpaperGeneration.version6IDs + WallpaperGeneration.version7IDs + WallpaperGeneration.version8IDs + WallpaperGeneration.version9IDs {
             var design = composition
             design.generatorID = id
             design.adjustments = WallpaperAdjustments(complexity: 60, symmetry: 35, tone: .dark)
