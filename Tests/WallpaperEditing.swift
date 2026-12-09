@@ -88,6 +88,34 @@ enum WallpaperEditing {
                   randomFirst.adjustments.saturation == 17 && randomFirst.adjustments != unlocked.adjustments,
                   "Random detail is reproducible and leaves tone and color alone")
 
+        for id in WallpaperGeneration.generators.map(\.id) where id != GradientGenerator.id {
+            let design = try require(WallpaperGeneration.switching(source, to: id, seed: 201))
+            for seed in UInt64(1)...8 {
+                for action in [WallpaperGenerationAction.newWallpaper, .newVariation] {
+                    let generated = try require(WallpaperGeneration.result(of: action, from: design, seed: seed))
+                    try check(generated.shapeSelection == .random && generated.gradient.geometry.shape == .linear,
+                              "\(id) does not regenerate random gradient shapes")
+                }
+            }
+        }
+        var reached: Set<String> = []
+        for seed in UInt64(0)..<128 {
+            let alternate = try require(WallpaperGeneration.result(of: .differentGenerator, from: source, seed: seed))
+            reached.insert(alternate.generatorID)
+            try check(alternate.gradient.geometry.shape == .linear && alternate.shapeSelection == .random,
+                      "Cross-generator routing does not introduce gradient shapes")
+        }
+        try check(reached.count == WallpaperGeneration.generators.count - 1,
+                  "Cross-generator routing exercises every non-gradient generator")
+        var legacyNonGradient = source
+        legacyNonGradient.generatorID = WallpaperGeneration.wavesID
+        legacyNonGradient.gradient = GradientGenerator.generate(seed: 55, selection: .angular)
+        legacyNonGradient.shapeSelection = .angular
+        for action in [WallpaperGenerationAction.newWallpaper, .newVariation] {
+            let refreshed = try require(WallpaperGeneration.result(of: action, from: legacyNonGradient, seed: 56))
+            try check(refreshed.shapeSelection == .random && refreshed.gradient.geometry.shape == .linear,
+                      "Regenerating an older non-gradient wallpaper clears its inherited shape")
+        }
         let gradientOnly = [WallpaperGeneration.generators[0]]
         try check(!WallpaperGeneration.canChangeGenerator(from: source, using: gradientOnly) &&
                   WallpaperGeneration.result(of: .differentGenerator, from: source, seed: 101, using: gradientOnly) == nil,
@@ -449,20 +477,61 @@ enum WallpaperEditing {
                       "\(id) uses version 9 and survives draft restoration")
         }
 
-        let futureArchive = Data(#"{"version":10}"#.utf8)
+        var styledWaves = contours
+        styledWaves.generatorID = WallpaperGeneration.wavesID
+        styledWaves.waveStyle = .layered
+        try await library.saveActive(styledWaves)
+        let waveArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: draftFile)) as? [String: Any])
+        let restoredWaveStyle = try await library.active()
+        try check(waveArchive["version"] as? Int == 10 && restoredWaveStyle == styledWaves,
+                  "Wave styles use version 10 and survive draft restoration")
+        let regeneratedWaves = try require(WallpaperGeneration.result(of: .newWallpaper, from: styledWaves, seed: 33))
+        try check(regeneratedWaves.waveStyle == .layered, "New Wallpaper preserves the selected wave style")
+        var oldWaveJSON = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(styledWaves)) as? [String: Any])
+        oldWaveJSON.removeValue(forKey: "waveStyle")
+        let oldWave = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: oldWaveJSON))
+        try check(oldWave.waveStyle == .flowing, "Older compositions default to flowing waves")
+
+        var styledContours = contours
+        styledContours.contourStyle = .layered
+        try await library.saveActive(styledContours)
+        let contourArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: draftFile)) as? [String: Any])
+        let restoredContourStyle = try await library.active()
+        try check(contourArchive["version"] as? Int == 12 && restoredContourStyle == styledContours,
+                  "Layered contours use version 12 and survive draft restoration")
+        let regeneratedContours = try require(WallpaperGeneration.result(of: .newWallpaper, from: styledContours, seed: 33))
+        try check(regeneratedContours.contourStyle == .layered, "New Wallpaper preserves contour style")
+        var oldContourJSON = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(styledContours)) as? [String: Any])
+        oldContourJSON.removeValue(forKey: "contourStyle")
+        let oldContour = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: oldContourJSON))
+        try check(oldContour.contourStyle == .flowing, "Older compositions default to flowing contours")
+
+        var legacyContours = styledContours
+        legacyContours.contourStyle = .legacyLayered
+        try await library.saveActive(legacyContours)
+        let legacyArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: draftFile)) as? [String: Any])
+        let restoredLegacyContours = try await library.active()
+        try check(legacyArchive["version"] as? Int == 11 && restoredLegacyContours == legacyContours,
+                  "Original layered contour style retains version 11 compatibility")
+        let legacyEncoded = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacyContours)) as? [String: Any])
+        try check(legacyEncoded["contourStyle"] as? String == "layered", "Original layered style retains its saved identifier")
+        let restoredOldLayer = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: legacyEncoded))
+        try check(restoredOldLayer.contourStyle == .legacyLayered, "Previously saved layered contours open as legacy")
+
+        let futureArchive = Data(#"{"version":13}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.save(composition, named: "Future")
             throw Failure(description: "An unsupported library version was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(10) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(13) {}
         do {
             _ = try await library.duplicate(original.id)
             throw Failure(description: "An unsupported library version was duplicated")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(10) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(13) {}
         do {
             _ = try await library.delete(UUID())
             throw Failure(description: "An unsupported library version was modified")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(10) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(13) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected save leaves the library file intact")
     }
 
@@ -493,12 +562,12 @@ enum WallpaperEditing {
 
         await reopenedDrafts.flush()
         let file = directory.appending(path: "active-wallpaper.json")
-        let futureArchive = Data(#"{"version":10}"#.utf8)
+        let futureArchive = Data(#"{"version":13}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.saveActive(edited)
             throw Failure(description: "An unsupported active wallpaper was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(10) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(13) {}
         try check(Data(contentsOf: file) == futureArchive, "A new draft leaves an unsupported saved draft intact")
     }
 

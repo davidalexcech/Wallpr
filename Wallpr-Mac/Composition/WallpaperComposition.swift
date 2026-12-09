@@ -1,5 +1,31 @@
 import Foundation
 
+enum WaveStyle: String, CaseIterable, Codable, Sendable {
+    case flowing, soft, layered
+    var title: String {
+        switch self {
+        case .flowing: "Flowing"
+        case .soft: "Soft"
+        case .layered: "Layered"
+        }
+    }
+}
+
+enum ContourStyle: String, CaseIterable, Codable, Sendable {
+    case flowing
+    case layered = "bands"
+    // Keep the original value so existing version 11 archives retain their style.
+    case legacyLayered = "layered"
+
+    var title: String {
+        switch self {
+        case .flowing: "Flowing"
+        case .layered: "Layered"
+        case .legacyLayered: "Layered (Legacy)"
+        }
+    }
+}
+
 struct WallpaperComposition: Codable, Equatable, Sendable {
     var generatorID: String
     var gradient: GradientWallpaper
@@ -11,11 +37,14 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
     var exportFormat: WallpaperFormat
     var warp: ArtworkWarp
     var extraWarps: [ArtworkWarp]
+    var waveStyle: WaveStyle
+    var contourStyle: ContourStyle
 
     init(gradient: GradientWallpaper, shapeSelection: GradientShapeSelection = .random,
          framing: ArtworkTransform = ArtworkTransform(), adjustments: WallpaperAdjustments = WallpaperAdjustments(),
          generatorID: String = GradientGenerator.id, exportSize: WallpaperSize = WallpaperCanvas.size,
-         exportFormat: WallpaperFormat = .png, warp: ArtworkWarp = ArtworkWarp(), extraWarps: [ArtworkWarp] = []) {
+         exportFormat: WallpaperFormat = .png, warp: ArtworkWarp = ArtworkWarp(), extraWarps: [ArtworkWarp] = [],
+         waveStyle: WaveStyle = .flowing, contourStyle: ContourStyle = .flowing) {
         self.generatorID = generatorID
         self.gradient = gradient
         self.shapeSelection = shapeSelection
@@ -25,6 +54,8 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         self.exportFormat = exportFormat
         self.warp = warp
         self.extraWarps = extraWarps
+        self.waveStyle = waveStyle
+        self.contourStyle = contourStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -38,6 +69,8 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         exportFormat = try values.decodeIfPresent(WallpaperFormat.self, forKey: .exportFormat) ?? .png
         warp = try values.decodeIfPresent(ArtworkWarp.self, forKey: .warp) ?? ArtworkWarp()
         extraWarps = try values.decodeIfPresent([ArtworkWarp].self, forKey: .extraWarps) ?? []
+        waveStyle = try values.decodeIfPresent(WaveStyle.self, forKey: .waveStyle) ?? .flowing
+        contourStyle = try values.decodeIfPresent(ContourStyle.self, forKey: .contourStyle) ?? .flowing
     }
 
     static func fresh(selection: GradientShapeSelection = .random) -> Self {

@@ -1,6 +1,14 @@
 # Changelog
 
-## [1.1.0](docs/releases/v1.1.0.md) — Draft
+## [1.2.0](docs/releases/v1.2.0.md) — Draft
+
+- Use a 6144 × 6144 square reference canvas and show Gradient shape controls only for Gradient. Existing designs can render and crop differently.
+- Smooth Gradient transitions, add Flowing, Soft, and Layered Waves, and render Contours as terrain isolines.
+- Remove hidden Gradient geometry from other generators and add Flowing, Layered, and Layered (Legacy) terrain styles to Contours, with symmetry based on the terrain field.
+- Mark the other generators Beta pending review.
+- Update the app icon with light and dark Dock appearances.
+
+## [1.1.0](docs/releases/v1.1.0.md) — Released
 
 - Add thirteen native generator interpretations: Aurora, Orbits, Prisms, Liquid Ink, Light Caustics, Liquid Metal, Dichroic Film, Layered Paper, Magnetic Fields, Glass Arcs, Planets & Stars, Starfield, and Earth from Orbit.
 - Filter the library by generator and use shared palette and Look controls with the new styles.

@@ -39,6 +39,11 @@ enum GradientGeneration {
         try check(counts == [2, 3, 4, 5], "Random stop counts")
         try check(shapes == Set(GradientShape.allCases), "Random shape coverage")
 
+        try checkSquareCanvasAndGradients()
+        try checkWaveStyles()
+        try checkContourTerrain()
+        try checkContourSymmetryAndBands()
+        try checkNonGradientGeometryIndependence()
         try checkRampContinuity()
         try checkAngularSeam(sweep: 0.72)
         try checkAngularSeam(sweep: 1)
@@ -54,6 +59,149 @@ enum GradientGeneration {
         print("Passed fixed seeds, angular center and both sides of the sweep, device preview crops, and dithering")
         try await WallpaperEditing.run()
         try await WallpaperExportChecks.run()
+    }
+
+    private static func checkSquareCanvasAndGradients() throws {
+        try check(WallpaperCanvas.size == WallpaperSize(width: 6144, height: 6144), "Canvas is 6K square")
+        let wallpaper = GradientWallpaper(seed: 6, stops: [
+            GradientStop(id: 0, color: GradientColor(hex: 0x101010), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0xE0E0E0), position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0.2, y: 0.5), end: GradientPoint(x: 0.8, y: 0.5)))
+        let image = try GradientRenderer.image(for: wallpaper, width: 512, height: 128,
+                                               adjustments: WallpaperAdjustments(complexity: 100))
+        let data = try pixels(in: image)
+        let row = 64 * image.bytesPerRow
+        let samples = (0..<512).map { Int(data[row + $0 * 4]) }
+        try check(zip(samples, samples.dropFirst()).allSatisfy { $1 >= $0 - 1 },
+                  "Gradient detail remains monotonic without bands or reflected ends")
+        try check(Set(samples).count > 150, "Gradient has a continuous range of tones")
+        try check(abs(samples[0] - samples[80]) <= 1 && abs(samples[440] - samples[511]) <= 1,
+                  "Linear gradient extends its endpoint colors")
+    }
+
+    private static func checkWaveStyles() throws {
+        let stops = [0xE02020, 0x30D040, 0x2040E0, 0xE0D020].enumerated().map {
+            GradientStop(id: $0.offset, color: GradientColor(hex: UInt32($0.element)), position: Double($0.offset) / 3)
+        }
+        let wallpaper = GradientWallpaper(seed: 719, stops: stops,
+            geometry: .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5)))
+        let rendered = try WaveStyle.allCases.map { style in
+            try GradientRenderer.image(for: wallpaper, width: 256, height: 256,
+                                       viewport: WallpaperCanvas.size, generatorID: WallpaperGeneration.wavesID, waveStyle: style)
+        }
+        let flowing = try pixels(in: rendered[0])
+        let soft = try pixels(in: rendered[1])
+        let layered = try pixels(in: rendered[2])
+        try check(flowing != soft && flowing != layered && soft != layered, "Wave styles render distinct artwork")
+        let sourceColors = stops.map { [Int(($0.color.red * 255).rounded()), Int(($0.color.green * 255).rounded()), Int(($0.color.blue * 255).rounded())] }
+        var found: Set<Int> = []
+        for offset in stride(from: 0, to: layered.count, by: 4) {
+            for (index, color) in sourceColors.enumerated() where (0..<3).allSatisfy({ abs(Int(layered[offset + $0]) - color[$0]) <= 1 }) {
+                found.insert(index)
+            }
+        }
+        try check(found.count == stops.count, "Layered waves use every editable color")
+    }
+
+    private static func checkContourTerrain() throws {
+        let wallpaper = GradientGenerator.generate(seed: 719, selection: .linear)
+        let first = try GradientRenderer.image(for: wallpaper, width: 160, height: 160,
+            viewport: WallpaperCanvas.size, generatorID: WallpaperGeneration.contoursID)
+        let again = try GradientRenderer.image(for: wallpaper, width: 160, height: 160,
+            viewport: WallpaperCanvas.size, generatorID: WallpaperGeneration.contoursID)
+        let detailed = try GradientRenderer.image(for: wallpaper, width: 160, height: 160,
+            adjustments: WallpaperAdjustments(complexity: 100), viewport: WallpaperCanvas.size,
+            generatorID: WallpaperGeneration.contoursID)
+        let layered = try GradientRenderer.image(for: wallpaper, width: 160, height: 160,
+            viewport: WallpaperCanvas.size, generatorID: WallpaperGeneration.contoursID, contourStyle: .layered)
+        let base = try pixels(in: first)
+        try check(base != pixels(in: layered), "Flowing and layered contours are distinct")
+        try check(base == pixels(in: again) && base != pixels(in: detailed),
+                  "Contour terrain is seeded and complexity changes its lines")
+    }
+
+    private static func checkContourSymmetryAndBands() throws {
+        let count = 4
+        var used: Set<Int> = []
+        for level in 0..<12 {
+            let before = GradientRenderer.contourBandIndex(level: Double(level) + 0.49, count: count)
+            let after = GradientRenderer.contourBandIndex(level: Double(level) + 0.51, count: count)
+            try check(after == (before + 1) % count, "Each contour line changes to the next palette color")
+            used.insert(before)
+        }
+        try check(used.count == count, "Contour bands use every palette color")
+        let stops = [0xE02020, 0x30D040, 0x2040E0, 0xE0D020].enumerated().map {
+            GradientStop(id: $0.offset, color: GradientColor(hex: UInt32($0.element)), position: Double($0.offset) / 3)
+        }
+        let colorful = GradientWallpaper(seed: 719, stops: stops,
+            geometry: .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5)))
+        let bandsImage = try GradientRenderer.image(for: colorful, width: 201, height: 201,
+            adjustments: WallpaperAdjustments(complexity: 40, symmetry: 100),
+            viewport: WallpaperCanvas.size, generatorID: WallpaperGeneration.contoursID, contourStyle: .layered)
+        let bandPixels = try pixels(in: bandsImage)
+        let colors = stops.map { [Int(($0.color.red * 255).rounded()), Int(($0.color.green * 255).rounded()), Int(($0.color.blue * 255).rounded())] }
+        var found: Set<Int> = []
+        for offset in stride(from: 0, to: bandPixels.count, by: 4) {
+            for (index, color) in colors.enumerated() where (0..<3).allSatisfy({ abs(Int(bandPixels[offset + $0]) - color[$0]) <= 1 }) {
+                found.insert(index)
+            }
+        }
+        try check(found.count == stops.count, "Rendered contour bands use every palette color")
+        let wallpaper = GradientGenerator.generate(seed: 719, selection: .linear)
+        let symmetric = try GradientRenderer.image(for: wallpaper, width: 201, height: 201,
+            adjustments: WallpaperAdjustments(complexity: 40, symmetry: 100),
+            viewport: WallpaperCanvas.size, generatorID: WallpaperGeneration.contoursID)
+        let symmetricPixels = try pixels(in: symmetric)
+        var rotationalDifferences = 0
+        for y in stride(from: 10, to: 191, by: 6) {
+            for x in stride(from: 10, to: 191, by: 6) {
+                let a = y * symmetric.bytesPerRow + x * 4
+                let b = x * symmetric.bytesPerRow + (200 - y) * 4
+                if (0..<3).contains(where: { abs(Int(symmetricPixels[a + $0]) - Int(symmetricPixels[b + $0])) > 2 }) {
+                    rotationalDifferences += 1
+                }
+            }
+        }
+        try check(rotationalDifferences <= 2, "Full symmetry creates a centered radial field")
+        let partial = try GradientRenderer.image(for: wallpaper, width: 201, height: 201,
+            adjustments: WallpaperAdjustments(complexity: 40, symmetry: 50),
+            viewport: WallpaperCanvas.size, generatorID: WallpaperGeneration.contoursID)
+        let partialPixels = try pixels(in: partial)
+        var differentHalves = 0
+        for y in stride(from: 15, to: 186, by: 10) {
+            for x in stride(from: 15, to: 96, by: 5) {
+                let a = y * partial.bytesPerRow + x * 4
+                let b = y * partial.bytesPerRow + (200 - x) * 4
+                if abs(Int(partialPixels[a]) - Int(partialPixels[b])) > 4 { differentHalves += 1 }
+            }
+        }
+        try check(differentHalves > 20, "Partial symmetry blends terrain rather than reflecting one half")
+    }
+
+    private static func checkNonGradientGeometryIndependence() throws {
+        let stops = [
+            GradientStop(id: 0, color: GradientColor(hex: 0x234385), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0xE2B775), position: 1),
+        ]
+        let geometries: [GradientGeometry] = [
+            .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5)),
+            .radial(center: GradientPoint(x: 0.3, y: 0.7), radius: 0.5),
+            .angular(center: GradientPoint(x: 0.6, y: 0.4), startAngle: 0.3, sweep: 0.6),
+        ]
+        for id in WallpaperGeneration.generators.map(\.id) where id != GradientGenerator.id {
+            var results: [Data] = []
+            for geometry in geometries {
+                let wallpaper = GradientWallpaper(seed: 719, stops: stops, geometry: geometry)
+                let image = try GradientRenderer.image(for: wallpaper, width: 96, height: 96,
+                    framing: ArtworkTransform(x: 0.1, y: -0.1, scale: 1.2, rotation: 17),
+                    adjustments: WallpaperAdjustments(complexity: 40, symmetry: 20),
+                    viewport: WallpaperCanvas.size, generatorID: id,
+                    warp: ArtworkWarp(center: GradientPoint(x: 0.3, y: 0.6), dx: 0.1, dy: -0.1))
+                results.append(try pixels(in: image))
+            }
+            try check(results[0] == results[1] && results[1] == results[2],
+                      "\(id) ignores saved linear, radial, and angular geometry")
+        }
     }
 
     private static func checkExtendedArtwork() throws {
@@ -255,7 +403,7 @@ enum GradientGeneration {
         }
         try check(data[backward + 1] > 170, "The return arc passes through the bright middle color")
         let pivot = 320 * image.bytesPerRow + 320 * 4
-        let midpoint = GradientRamp(stops: stops).color(at: 0.5)
+        let midpoint = GradientRamp(stops: stops, smoothEnds: true).color(at: 0.5)
         try check(abs(Int(data[pivot + 1]) - Int((midpoint.green * 255).rounded())) <= 1,
                   "The pivot uses a color from the palette")
     }
@@ -276,7 +424,7 @@ enum GradientGeneration {
             try check(abs(crop.midX - 0.5) <= 1e-12 && abs(crop.midY - 0.5) <= 1e-12 &&
                       abs((crop.width / crop.height) * WallpaperCanvas.aspect - size.aspect) <= 1e-12,
                       "\(device.name) uses a centered crop at the device aspect ratio")
-            try check(size.cropsCanvas == (device != .mac), "Show the crop only when the viewport crops the canvas")
+            try check(size.cropsCanvas, "Every device crops the square canvas")
 
             let draft = size.downsampled(by: 4)
             let preview = try GradientRenderer.image(for: wallpaper, width: draft.width, height: draft.height, viewport: size)

@@ -58,9 +58,10 @@ struct EditorCanvas: View {
         return ZStack {
             GradientPreview(composition: editor.composition, isEditing: editor.isEditing)
                 .contentShape(Rectangle())
-                .onTapGesture { if !showsWarp { showsHandles.toggle() } }
-                .help(showsHandles ? "Click to hide shape handles" : "Click to edit the gradient")
-            if showsHandles {
+                .onTapGesture { if editor.composition.generatorID == GradientGenerator.id && !showsWarp { showsHandles.toggle() } }
+                .help(editor.composition.generatorID == GradientGenerator.id ?
+                      (showsHandles ? "Click to hide shape handles" : "Click to edit the gradient") : "Wallpaper preview")
+            if showsHandles && editor.composition.generatorID == GradientGenerator.id {
                 GeometryHandles(editor: editor, size: size)
             }
             if showsWarp {
@@ -76,18 +77,36 @@ struct EditorCanvas: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Shape & Bend").font(.headline).padding(.horizontal, 16).padding(.top, 16)
+                Text(editor.composition.generatorID == GradientGenerator.id ? "Shape & Bend" :
+                     (editor.composition.generatorID == WallpaperGeneration.wavesID ? "Waves & Bend" :
+                     (editor.composition.generatorID == WallpaperGeneration.contoursID ? "Contours & Bend" : "Bend"))).font(.headline).padding(.horizontal, 16).padding(.top, 16)
                 VStack(alignment: .leading, spacing: 10) {
-                    Picker("Shape", selection: shapeSelection) {
-                        ForEach(GradientShapeSelection.allCases, id: \.self) { option in
-                            Text(option.rawValue.capitalized).tag(option)
+                    if editor.composition.generatorID == GradientGenerator.id {
+                        Picker("Shape", selection: shapeSelection) {
+                            ForEach(GradientShapeSelection.allCases, id: \.self) { option in
+                                Text(option.rawValue.capitalized).tag(option)
+                            }
+                        }
+                    } else if editor.composition.generatorID == WallpaperGeneration.wavesID {
+                        Picker("Wave Style", selection: waveStyle) {
+                            ForEach(WaveStyle.allCases, id: \.self) { style in
+                                Text(style.title).tag(style)
+                            }
+                        }
+                    } else if editor.composition.generatorID == WallpaperGeneration.contoursID {
+                        Picker("Contour Style", selection: contourStyle) {
+                            ForEach(ContourStyle.allCases, id: \.self) { style in
+                                Text(style.title).tag(style)
+                            }
                         }
                     }
                     HStack {
-                        Button(showsHandles ? "Done Editing" : "Edit Shape") {
-                            previewDevice = nil
-                            showsWarp = false
-                            showsHandles.toggle()
+                        if editor.composition.generatorID == GradientGenerator.id {
+                            Button(showsHandles ? "Done Editing" : "Edit Shape") {
+                                previewDevice = nil
+                                showsWarp = false
+                                showsHandles.toggle()
+                            }
                         }
                         Button(showsWarp ? "Done Bending" : "Bend") {
                             previewDevice = nil
@@ -131,6 +150,22 @@ struct EditorCanvas: View {
         }
         .background(.regularMaterial)
         .accessibilityLabel("Wallpaper Inspector")
+    }
+
+    private var contourStyle: Binding<ContourStyle> {
+        Binding {
+            editor.composition.contourStyle
+        } set: { style in
+            editor.change("Change Contour Style", undo: undo) { $0.contourStyle = style }
+        }
+    }
+
+    private var waveStyle: Binding<WaveStyle> {
+        Binding {
+            editor.composition.waveStyle
+        } set: { style in
+            editor.change("Change Wave Style", undo: undo) { $0.waveStyle = style }
+        }
     }
 
     private var shapeSelection: Binding<GradientShapeSelection> {

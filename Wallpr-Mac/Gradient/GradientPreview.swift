@@ -19,16 +19,19 @@ struct GradientPreview: View {
         let generatorID: String
         let warp: ArtworkWarp
         let extraWarps: [ArtworkWarp]
+        let waveStyle: WaveStyle
+        let contourStyle: ContourStyle
     }
 
     private var request: Request {
         var adjustments = composition.adjustments
         adjustments.locks = []
-        let divisor = isThumbnail ? (max(viewport.width, viewport.height) - 1) / 160 + 1 : (isEditing ? 4 : 2)
+        let limit = isThumbnail ? 160 : (isEditing ? 640 : 1024)
+        let divisor = (max(viewport.width, viewport.height) - 1) / limit + 1
         return Request(gradient: composition.gradient, framing: composition.framing,
                        adjustments: adjustments, viewport: viewport,
                        sampleSize: viewport.downsampled(by: divisor), generatorID: composition.generatorID,
-                       warp: composition.warp, extraWarps: composition.extraWarps)
+                       warp: composition.warp, extraWarps: composition.extraWarps, waveStyle: composition.waveStyle, contourStyle: composition.contourStyle)
     }
 
     var body: some View {
@@ -41,7 +44,7 @@ struct GradientPreview: View {
                 } else if let image {
                     Image(image, scale: 1, label: Text("Wallpaper preview"))
                         .resizable()
-                        .accessibilityValue(composition.gradient.geometry.shape.rawValue.capitalized)
+                        .accessibilityValue(WallpaperGeneration.name(for: composition.generatorID))
                 } else if !isThumbnail {
                     ProgressView()
                         .accessibilityLabel("Rendering wallpaper")
@@ -56,7 +59,7 @@ struct GradientPreview: View {
                                        width: request.sampleSize.width, height: request.sampleSize.height,
                                        framing: request.framing, adjustments: request.adjustments,
                                        viewport: request.viewport, generatorID: request.generatorID, warp: request.warp,
-                                       extraWarps: request.extraWarps)
+                                       extraWarps: request.extraWarps, waveStyle: request.waveStyle, contourStyle: request.contourStyle)
         }
         do {
             let result = try await withTaskCancellationHandler {

@@ -37,7 +37,8 @@ struct WallpaperLibraryView: View {
         let matches = (entries ?? []).filter {
             (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) &&
             (generatorFilter.isEmpty || $0.composition.generatorID == generatorFilter) &&
-            (shapeFilter == .all || $0.composition.gradient.geometry.shape.rawValue == shapeFilter.rawValue.lowercased())
+            (shapeFilter == .all || ($0.composition.generatorID == GradientGenerator.id &&
+                                     $0.composition.gradient.geometry.shape.rawValue == shapeFilter.rawValue.lowercased()))
         }
         return matches.sorted { left, right in
             switch sortOrder {
@@ -107,7 +108,9 @@ struct WallpaperLibraryView: View {
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading) {
                                     Text(entry.name)
-                                    Text("\(WallpaperGeneration.name(for: entry.composition.generatorID)) · \(entry.composition.gradient.geometry.shape.rawValue.capitalized)")
+                                    Text(entry.composition.generatorID == GradientGenerator.id ?
+                                         "Gradient · \(entry.composition.gradient.geometry.shape.rawValue.capitalized)" :
+                                         WallpaperGeneration.name(for: entry.composition.generatorID))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }

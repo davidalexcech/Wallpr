@@ -15,7 +15,8 @@ enum GradientRenderer {
                       framing: ArtworkTransform = ArtworkTransform(),
                       adjustments: WallpaperAdjustments = WallpaperAdjustments(),
                       viewport: WallpaperSize? = nil, generatorID: String = GradientGenerator.id,
-                      warp: ArtworkWarp = ArtworkWarp(), extraWarps: [ArtworkWarp] = []) throws -> CGImage {
+                      warp: ArtworkWarp = ArtworkWarp(), extraWarps: [ArtworkWarp] = [],
+                      waveStyle: WaveStyle = .flowing, contourStyle: ContourStyle = .flowing) throws -> CGImage {
         let viewport = viewport ?? WallpaperSize(width: width, height: height)
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: 4)
         let (byteCount, imageOverflow) = rowBytes.multipliedReportingOverflow(by: height)
@@ -24,7 +25,7 @@ enum GradientRenderer {
         }
 
         let grain = adjustments.grain * 0.28
-        let gradient = GradientRamp(stops: wallpaper.stops)
+        let gradient = GradientRamp(stops: wallpaper.stops, smoothEnds: generatorID == GradientGenerator.id && wallpaper.geometry.shape == .angular)
         let ramp = (0...4096).map { sample in
             let color = gradient.color(at: Double(sample) / 4096)
             let toned = adjustments.tone.map { tonalColor(color, tone: $0) } ?? color
@@ -41,9 +42,13 @@ enum GradientRenderer {
         let stepY = crop.height * canvasHeight / Double(height)
         let project = projection(for: wallpaper.geometry, width: canvasWidth, height: canvasHeight)
         let mapping = framing.mapping(aspect: WallpaperCanvas.aspect)
-        let basePosition: (Double, Double) -> Double = framing == ArtworkTransform() ? project : { x, y in
+        let basePosition: (Double, Double) -> Double = { x, y in
             let point = mapping.artworkPoint(GradientPoint(x: x / canvasWidth, y: y / canvasHeight))
-            return project(point.x * canvasWidth, point.y * canvasHeight)
+            if generatorID == GradientGenerator.id {
+                return project(point.x * canvasWidth, point.y * canvasHeight)
+            }
+            // Non-gradient generators use their own seeded pattern, not the saved gradient geometry.
+            return point.y
         }
         let phase = Double(wallpaper.seed % 10_000) / 10_000 * 2 * Double.pi
         let isWaves = generatorID == WallpaperGeneration.wavesID
@@ -70,7 +75,7 @@ enum GradientRenderer {
         let bends = ([warp] + extraWarps).filter { $0.dx != 0 || $0.dy != 0 }
         let coordinates = (0..<width).map { left + (Double($0) + 0.5) * stepX }
         // Wave offsets depend on only one axis each, so avoid trigonometry per pixel.
-        let waveY: [Double] = (isWaves || isContours) ? (0..<width).map { x -> Double in
+        let waveY: [Double] = isWaves ? (0..<width).map { x -> Double in
             let angle = coordinates[x] / canvasWidth * 2 * .pi + phase * 0.7
             return canvasHeight * ((0.06 + complexity * 0.06) * sin(angle) +
                                    complexity * 0.022 * sin(angle * 2 - phase))
@@ -82,7 +87,7 @@ enum GradientRenderer {
                 try Task.checkCancellation()
                 let centerY = top + (Double(y) + 0.5) * stepY
                 let angleY = centerY / canvasHeight * 2 * .pi + phase
-                let waveX = (isWaves || isContours) ? canvasWidth * ((0.12 + complexity * 0.12) * sin(angleY) +
+                let waveX = isWaves ? canvasWidth * ((0.12 + complexity * 0.12) * sin(angleY) +
                     complexity * 0.035 * sin(angleY * 2 + phase)) : 0
                 let noiseRow = wallpaper.seed ^ (UInt64(y) &* 0xBF58476D1CE4E5B9)
                 var offset = y * rowBytes
@@ -90,7 +95,7 @@ enum GradientRenderer {
                 for x in 0..<width {
                     let centerX = coordinates[x]
                     var px = centerX + waveX * (1 - 0.65 * symmetry)
-                    var py = centerY + ((isWaves || isContours) ? waveY[x] * (1 - 0.65 * symmetry) : 0)
+                    var py = centerY + (isWaves ? waveY[x] * (1 - 0.65 * symmetry) : 0)
                     for bend in bends {
                         let dx = (centerX / canvasWidth - bend.center.x) * WallpaperCanvas.aspect
                         let dy = centerY / canvasHeight - bend.center.y
@@ -103,11 +108,59 @@ enum GradientRenderer {
                     var shadow = 0.0
                     var spaceLight = 0.0
                     if isContours {
-                        let dx = (px / canvasWidth - 0.5) * WallpaperCanvas.aspect
-                        let dy = py / canvasHeight - 0.5
-                        let radial = hypot(dx, dy) * 1.35
-                        value = value * (1 - symmetry) + radial * symmetry
-                        value = 0.5 + 0.5 * cos(value * (3 + 9 * complexity) * 2 * .pi + phase)
+                        // Broad, irregular peaks and basins form a continuous elevation field.
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        let x = point.x - 0.5
+                        let y = point.y - 0.5
+                        let warpedX = x + 0.06 * sin(y * 6 + phase)
+                        let warpedY = y + 0.05 * sin(x * 7 - phase * 0.7)
+                        let hillX = warpedX + 0.20 + 0.08 * sin(phase)
+                        let hillY = warpedY + 0.10 + 0.06 * cos(phase)
+                        let valleyX = warpedX - 0.23 + 0.06 * cos(phase)
+                        let valleyY = warpedY - 0.18 + 0.07 * sin(phase)
+                        let peak = exp(-(hillX * hillX * 9 + hillY * hillY * 13))
+                        let basin = exp(-(valleyX * valleyX * 12 + valleyY * valleyY * 8))
+                        let foldX = warpedX * 8 + phase
+                        let foldY = warpedY * 7 - phase * 0.4
+                        let folds = sin(foldX) * cos(foldY)
+                        let detailX = warpedX * 17 + warpedY * 5 + phase
+                        let detailY = warpedY * 13 - warpedX * 4
+                        let detail = sin(detailX) * cos(detailY) * complexity
+                        let naturalElevation = 0.48 + 0.34 * peak - 0.28 * basin + 0.09 * folds + 0.035 * detail
+                        // Blend the whole terrain into a centered radial field; do not reflect a half-map.
+                        let radius = hypot(x, y)
+                        let radialPhase = radius * 6 + phase * 0.3
+                        let radialDetail = radius * 13 + phase
+                        let radialElevation = 0.50 + 0.30 * cos(radialPhase) + 0.05 * complexity * cos(radialDetail)
+                        let elevation = (0...1).clamping(naturalElevation * (1 - symmetry) + radialElevation * symmetry)
+                        let frequency = 10 + 14 * complexity
+                        let levels = elevation * frequency
+                        let distance = abs((levels - floor(levels)) - 0.5)
+                        // Estimate the local slope so contours stay thin on flat terrain too.
+                        let naturalDX = -6.12 * hillX * peak + 6.72 * valleyX * basin + 0.72 * cos(foldX) * cos(foldY) +
+                            0.035 * complexity * (17 * cos(detailX) * cos(detailY) + 4 * sin(detailX) * sin(detailY))
+                        let naturalDY = -8.84 * hillY * peak + 4.48 * valleyY * basin - 0.63 * sin(foldX) * sin(foldY) +
+                            0.035 * complexity * (5 * cos(detailX) * cos(detailY) - 13 * sin(detailX) * sin(detailY))
+                        let radialSlope = -1.8 * sin(radialPhase) - 0.65 * complexity * sin(radialDetail)
+                        let dx = naturalDX * (1 - symmetry) + radialSlope * x / max(radius, 0.000001) * symmetry
+                        let dy = naturalDY * (1 - symmetry) + radialSlope * y / max(radius, 0.000001) * symmetry
+                        let footprint = max(0.00001, hypot(dx * stepX / canvasWidth, dy * stepY / canvasHeight) * frequency)
+                        let lineWidth = hypot(dx, dy) * frequency * 0.0013
+                        let line = (0...1).clamping((lineWidth + 0.5 * footprint - distance) / footprint)
+                        let indexLine = Int(floor(levels)) % 5 == 0
+                        switch contourStyle {
+                        case .flowing:
+                            value = elevation
+                        case .layered:
+                            let count = wallpaper.stops.count
+                            let band = contourBandIndex(level: levels, count: count)
+                            value = wallpaper.stops[band].position
+                        case .legacyLayered:
+                            let count = wallpaper.stops.count
+                            let band = min(count - 1, Int(elevation * Double(count)))
+                            value = wallpaper.stops[band].position
+                        }
+                        shadow = line * (indexLine ? 0.48 : 0.28)
                     } else if isWaves {
                         // Broad, overlapping ribbons extend beyond the canvas instead of ending at its edges.
                         let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
@@ -119,8 +172,19 @@ enum GradientRenderer {
                         let turn = flow * (1.3 + complexity * 0.8) + phase / (2 * .pi)
                         let ridge = sin(turn * 2 * .pi)
                         value = 0.5 + 0.5 * ridge
-                        let edge = max(0, 1 - abs(ridge) * 7)
-                        highlight = edge * edge * 0.13
+                        switch waveStyle {
+                        case .flowing:
+                            let edge = max(0, 1 - abs(ridge) * 7)
+                            highlight = edge * edge * 0.13
+                        case .soft:
+                            break
+                        case .layered:
+                            // Each band uses a complete editable color stop, including additional stops.
+                            let band = Int(floor(turn * Double(wallpaper.stops.count)))
+                            let count = wallpaper.stops.count
+                            let index = ((band % count) + count) % count
+                            value = wallpaper.stops[index].position
+                        }
                     } else if isAurora {
                         let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
                         let x = point.x - 0.5
@@ -294,16 +358,20 @@ enum GradientRenderer {
                                 }
                             }
                         }
-                    } else if complexity > 0 {
-                        value += complexity * 0.045 * sin(value * 6 * .pi + phase)
                     }
                     if !isWaves && !isContours && !isAurora && !isOrbits && !isPrisms && !isLiquidInk && !isCaustics && !isLiquidMetal && !isDichroicFilm && !isLayeredPaper && !isMagneticFields && !isGlassArcs && !isSpace {
+                        if generatorID == GradientGenerator.id && (0...1).contains(value) {
+                            // Detail adjusts contrast smoothly without creating additional bands.
+                            value += complexity * 0.12 * value * (1 - value) * (2 * value - 1)
+                        }
                         let centered = 1 - abs(2 * (0...1).clamping(value) - 1)
                         value = value * (1 - symmetry) + centered * symmetry
                     }
-                    // Mirrored continuation keeps all generators defined beyond the original artwork.
+                    // Gradients extend their end colors; patterned generators continue by reflection.
                     let repeated = value - floor(value / 2) * 2
-                    let sample = (repeated <= 1 ? repeated : 2 - repeated) * last
+                    let position = generatorID == GradientGenerator.id ? (0...1).clamping(value) :
+                        (repeated <= 1 ? repeated : 2 - repeated)
+                    let sample = position * last
                     let index = Int(sample)
                     let fraction = sample - Double(index)
                     let base = ramp[index] + (ramp[min(index + 1, ramp.count - 1)] - ramp[index]) * fraction
@@ -365,6 +433,12 @@ enum GradientRenderer {
             throw RenderError.imageCreationFailed
         }
         return finalImage
+    }
+
+    // Contour lines lie at half-integer levels; change colors at those same lines.
+    static func contourBandIndex(level: Double, count: Int) -> Int {
+        let band = Int(floor(level + 0.5))
+        return ((band % count) + count) % count
     }
 
     // Stable artwork-space cells keep the star catalogue fixed across preview and export sizes.

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#242528"/><stop offset="1" stop-color="#050506"/></linearGradient>
+    <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#e8ebf3"/><stop offset="1" stop-color="#8793b1"/></linearGradient>
+    <linearGradient id="wallpaper" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#0640b8"/><stop offset=".42" stop-color="#2e2eca"/><stop offset=".72" stop-color="#7221c8"/><stop offset="1" stop-color="#ed3d9d"/></linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#087bed"/><stop offset=".55" stop-color="#593de8"/><stop offset="1" stop-color="#d43ec0"/></linearGradient>
+    <linearGradient id="tileGloss" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".09"/><stop offset=".48" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".05"/></linearGradient>
+    <radialGradient id="screenGlow" cx=".78" cy=".06" r=".95"><stop stop-color="#ff89de" stop-opacity=".26"/><stop offset="1" stop-color="#ff89de" stop-opacity="0"/></radialGradient>
+    <linearGradient id="bristles" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffd7ed"/><stop offset=".55" stop-color="#ffa3d6"/><stop offset="1" stop-color="#d867b7"/></linearGradient>
+    <linearGradient id="ferrule" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#a2b3d4"/><stop offset=".45" stop-color="#fff"/><stop offset="1" stop-color="#9baed0"/></linearGradient>
+    <linearGradient id="handle" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#c4d2ec"/><stop offset=".38" stop-color="#fff"/><stop offset="1" stop-color="#a9badc"/></linearGradient>
+    <clipPath id="screen"><rect x="216" y="302" width="592" height="368" rx="17"/></clipPath>
+  </defs>
+  <rect x="80" y="80" width="864" height="864" rx="210" fill="url(#tile)"/>
+  <rect x="88" y="88" width="848" height="848" rx="202" fill="none" stroke="#b9bbc4" stroke-opacity=".20" stroke-width="3"/>
+  <rect x="92" y="92" width="840" height="840" rx="199" fill="url(#tileGloss)"/>
+  <!-- Thin display, rounded upper corners, and a single tapered base. -->
+  <g transform="translate(512 500) scale(1.08) translate(-512 -500)">
+  <rect x="193" y="274" width="638" height="424" rx="31" fill="url(#frame)"/>
+  <rect x="196" y="277" width="632" height="418" rx="28" fill="none" stroke="#fff" stroke-opacity=".38" stroke-width="2"/>
+  <rect x="201" y="282" width="622" height="408" rx="25" fill="#121623"/>
+  <g clip-path="url(#screen)">
+    <rect x="216" y="302" width="592" height="368" fill="url(#wallpaper)"/>
+    <rect x="216" y="302" width="592" height="368" fill="url(#screenGlow)"/>
+    <path d="M150 694C274 462 392 427 526 528s239 100 357-42v218H150Z" fill="url(#wave)"/>
+    <path d="M172 700c138-174 245-158 351-80 104 76 231 67 330-8v88Z" fill="#c53fc2" opacity=".55"/>
+    <path d="M216 579C326 451 414 449 526 528s210 100 282-12" fill="none" stroke="#a8d7ff" stroke-opacity=".22" stroke-width="3"/>
+    <path d="M220 303h584v54c-165-38-359-50-584 25Z" fill="#fff" opacity=".055"/>
+  </g>
+  <!-- The camera notch belongs to the display, not the top bezel. -->
+  <path d="M458 302h108v12c0 8-5 13-13 13h-82c-8 0-13-5-13-13Z" fill="#121623"/>
+  <circle cx="512" cy="311" r="4" fill="#303d56"/>
+  <circle cx="511" cy="310" r="1.5" fill="#8799ba"/>
+  <path d="M151 698h722l-20 23c-7 8-18 12-29 12H200c-11 0-22-4-29-12Z" fill="url(#frame)"/>
+  <path d="M151 698h722" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="4" stroke-linecap="round"/>
+  <path d="M461 699h102c-2 5-7 8-14 8h-74c-7 0-12-3-14-8Z" fill="#7786a8" opacity=".55"/>
+  <path d="M183 722c6 5 13 7 22 7h614c9 0 16-2 22-7" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="2"/>
+  </g>
+  <!-- A flat artist's brush crosses the center of the display. -->
+  <g transform="translate(512 560) scale(1.22) translate(-512 -560)">
+  <g transform="translate(0 1124) scale(1 -1)">
+  <g transform="translate(576 492) rotate(40)" stroke-linejoin="round">
+    <path d="M-24 3L-29-45Q0-60 29-45L24 3l2 32h-6l-6 202c-.5 17-27.5 17-28 0l-6-202h-6Z" fill="#111a40" opacity=".25" transform="translate(7 9)"/>
+    <path d="M-24 3L-29-45Q0-60 29-45L24 3Z" fill="url(#bristles)" stroke="#fff" stroke-width="5"/>
+    <path d="M-21-38L-18-8M-10-43L-8-7M0-45v38M10-43L8-7M21-38L18-8" fill="none" stroke="#df75ba" stroke-width="3" stroke-linecap="round"/>
+    <path d="M-26 3h52l-3 32h-46Z" fill="url(#ferrule)" stroke="#fff" stroke-width="5"/>
+    <path d="M-22 13h44M-21 27h42" fill="none" stroke="#879bbb" stroke-opacity=".65" stroke-width="2"/>
+    <path d="M-20 35h40l-6 202c-.5 17-27.5 17-28 0Z" fill="url(#handle)" stroke="#465374" stroke-width="5"/>
+    <path d="M-9 49l2 165" fill="none" stroke="#c5d0e7" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  </g>
+  </g>
+</svg>

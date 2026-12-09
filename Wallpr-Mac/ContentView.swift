@@ -161,7 +161,14 @@ struct ContentView: View {
             guard let result = WallpaperGeneration.switching(editor.composition, to: id, seed: UInt64.random(in: .min ... .max)) else { return }
             editor.change("Change Generator", undo: undo) { $0 = result }
         } label: {
-            Label(WallpaperGeneration.name(for: id), systemImage: symbol)
+            HStack {
+                Label(WallpaperGeneration.name(for: id), systemImage: symbol)
+                if id != GradientGenerator.id && id != WallpaperGeneration.wavesID && id != WallpaperGeneration.contoursID {
+                    Spacer(minLength: 4)
+                    Text("Beta").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                        .accessibilityLabel("Beta")
+                }
+            }
                 .foregroundStyle(appearance == .dark ? Color(white: 0.92) : Color(white: 0.15))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -190,7 +197,9 @@ struct ContentView: View {
     }
 
     private func requestSave() {
-        savedName = "\(editor.composition.gradient.geometry.shape.rawValue.capitalized) \(WallpaperGeneration.name(for: editor.composition.generatorID))"
+        let name = WallpaperGeneration.name(for: editor.composition.generatorID)
+        savedName = editor.composition.generatorID == GradientGenerator.id ?
+            "\(editor.composition.gradient.geometry.shape.rawValue.capitalized) \(name)" : name
         showsSave = true
     }
 

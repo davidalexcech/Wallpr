@@ -18,6 +18,8 @@ enum WallpaperExportChecks {
         ), shapeSelection: .linear)
         try checkFormats(wallpaper, directory: directory)
         try checkGeneratorExports(wallpaper, directory: directory)
+        try checkWaveStyleExports(wallpaper, directory: directory)
+        try checkContourStyleExports(wallpaper, directory: directory)
         try await checkCancellation(wallpaper, directory: directory)
         var blurred = wallpaper
         blurred.adjustments.blur = 20
@@ -40,6 +42,40 @@ enum WallpaperExportChecks {
                                                       adjustments: design.adjustments, viewport: size, generatorID: id)
             try check(pixel(exported, fractionX: 0.37, fractionY: 0.62) ==
                       pixel(rendered, fractionX: 0.37, fractionY: 0.62), "\(id) PNG preserves rendered pixels")
+        }
+    }
+
+    private static func checkWaveStyleExports(_ composition: WallpaperComposition, directory: URL) throws {
+        let size = WallpaperSize(width: 160, height: 100)
+        for style in WaveStyle.allCases {
+            var design = composition
+            design.generatorID = WallpaperGeneration.wavesID
+            design.waveStyle = style
+            let url = directory.appending(path: "waves-\(style.rawValue).png")
+            try WallpaperExporter.write(WallpaperExportRequest(composition: design, size: size, format: .png),
+                                        to: WallpaperExportDestination(url: url))
+            let exported = try load(url, size: size, format: .png)
+            let rendered = try GradientRenderer.image(for: design.gradient, width: size.width, height: size.height,
+                viewport: size, generatorID: design.generatorID, waveStyle: style)
+            try check(pixel(exported, fractionX: 0.37, fractionY: 0.62) == pixel(rendered, fractionX: 0.37, fractionY: 0.62),
+                      "\(style.title) wave export matches the renderer")
+        }
+    }
+
+    private static func checkContourStyleExports(_ composition: WallpaperComposition, directory: URL) throws {
+        let size = WallpaperSize(width: 160, height: 100)
+        for style in ContourStyle.allCases {
+            var design = composition
+            design.generatorID = WallpaperGeneration.contoursID
+            design.contourStyle = style
+            let url = directory.appending(path: "contours-\(style.rawValue).png")
+            try WallpaperExporter.write(WallpaperExportRequest(composition: design, size: size, format: .png),
+                                        to: WallpaperExportDestination(url: url))
+            let exported = try load(url, size: size, format: .png)
+            let rendered = try GradientRenderer.image(for: design.gradient, width: size.width, height: size.height,
+                viewport: size, generatorID: design.generatorID, contourStyle: style)
+            try check(pixel(exported, fractionX: 0.37, fractionY: 0.62) == pixel(rendered, fractionX: 0.37, fractionY: 0.62),
+                      "\(style.title) contour export matches the renderer")
         }
     }
 

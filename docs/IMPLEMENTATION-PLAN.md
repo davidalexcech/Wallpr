@@ -4,8 +4,8 @@ This plan tracks outstanding work. Current behavior and code locations are docum
 
 ## Next up
 
-- [ ] Review all generators in the live app across seeds, Mac/phone/tablet crops, Look endpoints, export sizes, and both appearances. Measure preview and full-size export performance, and compare with the [prototype reference](../checklists/PYTHON-MIGRATION.md) where useful.
-- [ ] Refine the visual quality and control response of each generator based on that review. In particular, assess Contours for terrain shading and legible fine lines, and review Waves and sharp-to-blurred transitions.
+- [ ] Review the Beta generators in the live app across seeds, Mac/phone/tablet crops, Look endpoints, export sizes, and both appearances. Measure preview and full-size export performance, and compare with the [prototype reference](../checklists/PYTHON-MIGRATION.md) where useful.
+- [ ] Review the revised square canvas, Gradient transitions, three Waves styles, and all Contours styles in the live app across seeds, sizes, and Look endpoints. Refine terrain shading, fine-line legibility, and sharp-to-blurred transitions based on that review.
 - [ ] Review the library generator filter alongside search, shape, sorting, selection, and library operations, including keyboard navigation and both appearances.
 
 ## Generator and editing work

@@ -6,14 +6,22 @@ struct GradientRamp {
     private let slopes: [SIMD3<Double>]
 
     /// Takes stops sorted by position. The last stop at a shared position sets the boundary color.
-    init(stops: [GradientStop]) {
+    init(stops: [GradientStop], smoothEnds: Bool = false) {
         self.stops = stops
         let colors = stops.map { stop in
             SIMD3(Self.linearize(stop.color.red), Self.linearize(stop.color.green), Self.linearize(stop.color.blue))
         }
         self.colors = colors
         slopes = stops.indices.map { index in
-            guard index > 0, index < stops.count - 1 else { return .zero }
+            if smoothEnds && (index == 0 || index == stops.count - 1) { return .zero }
+            if index == 0 {
+                let width = stops[1].position - stops[0].position
+                return width > 1e-8 ? (colors[1] - colors[0]) / width : .zero
+            }
+            if index == stops.count - 1 {
+                let width = stops[index].position - stops[index - 1].position
+                return width > 1e-8 ? (colors[index] - colors[index - 1]) / width : .zero
+            }
             let leftWidth = stops[index].position - stops[index - 1].position
             let rightWidth = stops[index + 1].position - stops[index].position
             guard min(leftWidth, rightWidth) > 1e-8 else { return .zero }

@@ -62,6 +62,6 @@ enum WallpaperDevice: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum WallpaperCanvas {
-    static let size = WallpaperDevice.mac.size
+    static let size = WallpaperSize(width: 6144, height: 6144)
     static let aspect = size.aspect
 }

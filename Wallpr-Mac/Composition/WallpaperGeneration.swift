@@ -44,7 +44,7 @@ enum WallpaperGeneration {
     static let version7IDs = [liquidMetalID, dichroicFilmID]
     static let generators = ([GradientGenerator.id, wavesID, contoursID] + version6IDs + version7IDs + version8IDs + version9IDs).map { id in
         ColorCompatibleGenerator(id: id, accepts: { $0.count >= 2 }, generate: { seed, stops in
-            GradientGenerator.vary(stops: stops, seed: seed)
+            GradientGenerator.vary(stops: stops, seed: seed, selection: id == GradientGenerator.id ? .random : .linear)
         })
     }
 
@@ -73,8 +73,9 @@ enum WallpaperGeneration {
         guard id != composition.generatorID, generators.contains(where: { $0.id == id }) else { return nil }
         var result = composition
         result.generatorID = id
+        result.shapeSelection = .random
         result.gradient = GradientGenerator.vary(stops: composition.gradient.stops, seed: seed,
-                                                 selection: composition.shapeSelection)
+                                                 selection: id == GradientGenerator.id ? .random : .linear)
         return result.isValid ? result : nil
     }
 
@@ -88,17 +89,22 @@ enum WallpaperGeneration {
         var result = composition
         switch action {
         case .newWallpaper:
-            let gradient = GradientGenerator.generate(seed: seed, selection: composition.shapeSelection,
+            let isGradient = composition.generatorID == GradientGenerator.id
+            let selection: GradientShapeSelection = isGradient ? composition.shapeSelection : .random
+            let gradient = GradientGenerator.generate(seed: seed, selection: isGradient ? selection : .linear,
                                                       excluding: composition.gradient.stops.map(\.color))
-            result = WallpaperComposition(gradient: gradient, shapeSelection: composition.shapeSelection,
+            result = WallpaperComposition(gradient: gradient, shapeSelection: selection,
                                           adjustments: randomizedLook(seed: seed, preserving: composition.adjustments),
                                           generatorID: composition.generatorID,
-                                          exportSize: composition.exportSize, exportFormat: composition.exportFormat)
+                                          exportSize: composition.exportSize, exportFormat: composition.exportFormat,
+                                          waveStyle: composition.waveStyle, contourStyle: composition.contourStyle)
         case .newColors:
             result.gradient = GradientGenerator.recolor(composition.gradient, seed: seed)
         case .newVariation:
+            let isGradient = composition.generatorID == GradientGenerator.id
+            if !isGradient { result.shapeSelection = .random }
             result.gradient = GradientGenerator.vary(stops: composition.gradient.stops, seed: seed,
-                                                     selection: composition.shapeSelection)
+                                                     selection: isGradient ? composition.shapeSelection : .linear)
         case .flipColors:
             result.gradient.flipColors()
         case .differentGenerator:
