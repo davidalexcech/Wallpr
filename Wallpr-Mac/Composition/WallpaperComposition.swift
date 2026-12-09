@@ -1,5 +1,16 @@
 import Foundation
 
+enum PrismStyle: String, CaseIterable, Codable, Sendable {
+    case waves, hypernova
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        if raw == "crystals" || raw == "blobs" { self = .waves }
+        else if let value = Self(rawValue: raw) { self = value }
+        else { throw DecodingError.dataCorruptedError(in: try decoder.singleValueContainer(), debugDescription: "Unknown Prism style") }
+    }
+}
+
 enum WaveStyle: String, CaseIterable, Codable, Sendable {
     case flowing, soft, layered
     var title: String {
@@ -39,12 +50,16 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
     var extraWarps: [ArtworkWarp]
     var waveStyle: WaveStyle
     var contourStyle: ContourStyle
+    var prismStyle: PrismStyle = .waves
+    var brushStrokes: [BrushStroke]
+    var objects: [WallpaperObject]?
 
     init(gradient: GradientWallpaper, shapeSelection: GradientShapeSelection = .random,
          framing: ArtworkTransform = ArtworkTransform(), adjustments: WallpaperAdjustments = WallpaperAdjustments(),
          generatorID: String = GradientGenerator.id, exportSize: WallpaperSize = WallpaperCanvas.size,
          exportFormat: WallpaperFormat = .png, warp: ArtworkWarp = ArtworkWarp(), extraWarps: [ArtworkWarp] = [],
-         waveStyle: WaveStyle = .flowing, contourStyle: ContourStyle = .flowing) {
+         waveStyle: WaveStyle = .flowing, contourStyle: ContourStyle = .flowing, brushStrokes: [BrushStroke] = [],
+         objects: [WallpaperObject]? = nil) {
         self.generatorID = generatorID
         self.gradient = gradient
         self.shapeSelection = shapeSelection
@@ -56,6 +71,8 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         self.extraWarps = extraWarps
         self.waveStyle = waveStyle
         self.contourStyle = contourStyle
+        self.brushStrokes = brushStrokes
+        self.objects = objects
     }
 
     init(from decoder: Decoder) throws {
@@ -71,12 +88,16 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         extraWarps = try values.decodeIfPresent([ArtworkWarp].self, forKey: .extraWarps) ?? []
         waveStyle = try values.decodeIfPresent(WaveStyle.self, forKey: .waveStyle) ?? .flowing
         contourStyle = try values.decodeIfPresent(ContourStyle.self, forKey: .contourStyle) ?? .flowing
+        prismStyle = try values.decodeIfPresent(PrismStyle.self, forKey: .prismStyle) ?? .waves
+        brushStrokes = try values.decodeIfPresent([BrushStroke].self, forKey: .brushStrokes) ?? []
+        let decodedObjects = try values.decodeIfPresent([WallpaperObject].self, forKey: .objects)
+        objects = generatorID == WallpaperGeneration.prismsID ? nil : decodedObjects?.filter { $0.kind != .removedPrism }
     }
 
     static func fresh(selection: GradientShapeSelection = .random) -> Self {
         let seed = UInt64.random(in: .min ... .max)
         var defaults = WallpaperAdjustments()
-        defaults.tone = .dark
+        defaults.tone = .default
         return Self(gradient: GradientGenerator.generate(seed: seed, selection: selection),
                     shapeSelection: selection, adjustments: WallpaperGeneration.randomizedLook(seed: seed, preserving: defaults))
     }
@@ -90,9 +111,36 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         !generatorID.isEmpty && exportSize.isValid && gradient.isValid && framing.isValid && warp.isValid &&
-        extraWarps.count <= 7 && extraWarps.allSatisfy(\.isValid) && WallpaperAdjustment.allCases.allSatisfy {
+        extraWarps.count <= 7 && extraWarps.allSatisfy(\.isValid) && brushStrokes.count <= 24 &&
+        brushStrokes.allSatisfy(\.isValid) && Set(brushStrokes.map(\.id)).count == brushStrokes.count &&
+        (objects == nil || (objects!.count <= 24 && objects!.allSatisfy(\.isValid) &&
+         Set(objects!.map(\.id)).count == objects!.count)) && WallpaperAdjustment.allCases.allSatisfy {
             $0.range.contains(adjustments[$0])
         } && (shapeSelection.shape == nil || shapeSelection.shape == gradient.geometry.shape)
+    }
+
+    mutating func setSymmetry(_ value: Double) {
+        let delta = (value - adjustments.symmetry) / 100
+        if delta != 0, let count = objects?.count {
+            let phase = Double(gradient.seed % 10_000) / 10_000 * 2 * Double.pi
+            for index in 0..<count {
+                guard let object = objects?[index] else { continue }
+                if object.kind == .glassArc {
+                    let shift = (Double(object.variant) - 1.5) * 0.22 * -0.6 * delta / WallpaperCanvas.aspect
+                    objects?[index].center.x = (-2...3).clamping(object.center.x + shift)
+                } else if object.kind == .magneticPole {
+                    let sign = object.variant % 2 == 0 ? 1.0 : -1.0
+                    objects?[index].center.y = (-2...3).clamping(object.center.y - sign * delta * 0.18 * sin(phase))
+                }
+            }
+        }
+        adjustments.symmetry = value
+    }
+
+    mutating func setPrismStyle(_ style: PrismStyle) {
+        guard prismStyle != style else { return }
+        prismStyle = style
+        objects = nil
     }
 
     var bends: [ArtworkWarp] { [warp] + extraWarps }
@@ -108,6 +156,130 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         } else if extraWarps.indices.contains(index - 1) {
             extraWarps.remove(at: index - 1)
         }
+    }
+}
+
+enum WallpaperObjectKind: String, Codable, Sendable {
+    case glassArc, planet, earth, aurora, magneticPole, removedPrism
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        if raw == "prismCrystal" || raw == "prismBlob" { self = .removedPrism }
+        else if let value = Self(rawValue: raw) { self = value }
+        else { throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown object kind") }
+    }
+    var title: String {
+        switch self {
+        case .glassArc: "Glass Arc"
+        case .planet: "Planet"
+        case .earth: "Earth"
+        case .aurora: "Aurora Curtain"
+        case .magneticPole: "Magnetic Pole"
+        case .removedPrism: "Removed Prism Object"
+        }
+    }
+}
+
+struct WallpaperObject: Identifiable, Codable, Equatable, Sendable {
+    var id = UUID()
+    var kind: WallpaperObjectKind
+    var center: GradientPoint
+    var radius: Double
+    var rotation = 0.0
+    var variant = 0
+    var isVisible = true
+
+    var isValid: Bool {
+        (-2...3).contains(center.x) && (-2...3).contains(center.y) &&
+        (0.02...1).contains(radius) && (-180...180).contains(rotation) && (0...23).contains(variant)
+    }
+
+    static func generated(for generator: String, seed: UInt64, symmetry: Double) -> [WallpaperObject]? {
+        let phase = Double(seed % 10_000) / 10_000 * 2 * Double.pi
+        if generator == WallpaperGeneration.magneticFieldsID {
+            let skew = (1 - symmetry / 100) * 0.18 * sin(phase)
+            return (0..<2).map { index in
+                let x = index == 0 ? -0.3 : 0.3
+                let y = index == 0 ? skew : -skew
+                var item = WallpaperObject(kind: .magneticPole,
+                    center: GradientPoint(x: 0.5 + x / WallpaperCanvas.aspect, y: 0.5 + y),
+                    radius: 0.1, variant: index)
+                item.id = stableID(seed: seed, namespace: 5, index: index)
+                return item
+            }
+        }
+        if generator == WallpaperGeneration.auroraID {
+            return (0..<2).map { index in
+                var item = WallpaperObject(kind: .aurora, center: GradientPoint(x: 0.5, y: 0.5),
+                                           radius: 0.5, variant: index)
+                item.id = stableID(seed: seed, namespace: 4, index: index)
+                return item
+            }
+        }
+        if generator == WallpaperGeneration.glassArcsID {
+            return (0..<4).map { index in
+                let i = Double(index)
+                let x = (i - 1.5) * 0.22 * (1 - 0.6 * symmetry / 100) + 0.1 * sin(phase + i)
+                let y = (i - 1.5) * 0.09
+                var item = WallpaperObject(kind: .glassArc, center: GradientPoint(x: 0.5 + x / WallpaperCanvas.aspect, y: 0.5 + y),
+                                           radius: 0.27 + i * 0.055, variant: index)
+                item.id = stableID(seed: seed, namespace: 1, index: index)
+                return item
+            }
+        }
+        if generator == WallpaperGeneration.planetsID {
+            var items = [WallpaperObject(kind: .planet,
+                center: GradientPoint(x: 0.5 + 0.12 * sin(phase) / WallpaperCanvas.aspect, y: 0.5 + 0.05 * cos(phase)), radius: 0.25)]
+            items[0].id = stableID(seed: seed, namespace: 2, index: 0)
+            for index in 1..<(1 + Int(seed % 3)) {
+                let i = Double(index)
+                let x = -0.46 + 0.26 * (i - 1) + 0.08 * sin(phase + i)
+                let y = -0.25 + 0.43 * (i - 1)
+                var item = WallpaperObject(kind: .planet, center: GradientPoint(x: 0.5 + x / WallpaperCanvas.aspect, y: 0.5 + y),
+                                           radius: 0.075 + 0.015 * i, variant: index)
+                item.id = stableID(seed: seed, namespace: 2, index: index)
+                items.append(item)
+            }
+            return items
+        }
+        if generator == WallpaperGeneration.earthID {
+            var item = WallpaperObject(kind: .earth, center: GradientPoint(x: 0.5, y: 0.5), radius: 0.32)
+            item.id = stableID(seed: seed, namespace: 3, index: 0)
+            return [item]
+        }
+        return nil
+    }
+
+    private static func stableID(seed: UInt64, namespace: UInt8, index: Int) -> UUID {
+        UUID(uuid: (UInt8(truncatingIfNeeded: seed >> 56), UInt8(truncatingIfNeeded: seed >> 48),
+                    UInt8(truncatingIfNeeded: seed >> 40), UInt8(truncatingIfNeeded: seed >> 32),
+                    UInt8(truncatingIfNeeded: seed >> 24), UInt8(truncatingIfNeeded: seed >> 16),
+                    UInt8(truncatingIfNeeded: seed >> 8), UInt8(truncatingIfNeeded: seed),
+                    0x80, namespace, UInt8(index), 0x57, 0x41, 0x4c, 0x4c, 0x50))
+    }
+}
+
+struct BrushDab: Codable, Equatable, Sendable {
+    var center: GradientPoint
+    var dx: Double
+    var dy: Double
+
+    var isValid: Bool {
+        (0...1).contains(center.x) && (0...1).contains(center.y) &&
+        (-1...1).contains(dx) && (-1...1).contains(dy)
+    }
+}
+
+struct BrushStroke: Identifiable, Codable, Equatable, Sendable {
+    var id = UUID()
+    var radius = 0.10
+    var strength = 1.0
+    var dabs: [BrushDab] = []
+
+    var isValid: Bool {
+        (0.02...0.25).contains(radius) && (0...2).contains(strength) &&
+        dabs.count <= 128 && dabs.allSatisfy(\.isValid)
     }
 }
 
@@ -133,7 +305,12 @@ enum WallpaperAdjustment: String, CaseIterable, Codable, Sendable {
     var range: ClosedRange<Double> { self == .brightness || self == .saturation ? -100...100 : 0...100 }
 }
 
-enum WallpaperTone: String, CaseIterable, Codable, Sendable { case dark, light }
+enum WallpaperTone: String, CaseIterable, Codable, Sendable {
+    // The original Dark spelling stays associated with the previous rendering.
+    case `default` = "dark"
+    case dark = "darkened"
+    case light
+}
 
 struct WallpaperAdjustments: Codable, Equatable, Sendable {
     var brightness = 0.0

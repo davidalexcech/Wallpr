@@ -5,11 +5,34 @@ enum WallpaperEditing {
     static func run() async throws {
         let composition = try checkStopEdits()
         try checkRendering(composition)
+        try checkGeneratorCatalog()
         try checkGenerationActions(composition)
         try await checkUndo(composition)
         try await checkLibrary(composition)
         try await checkDraft(composition)
+        try await checkHistory(composition)
+        try await checkBrushAndTone(composition)
+        try checkAurora(composition)
+        try checkPrism(composition)
+        try await checkObjects(composition)
         print("Passed stop and palette editing, framing, adjustments, grouped undo, and library round trip")
+    }
+
+    private static func checkGeneratorCatalog() throws {
+        let definitions = WallpaperGeneration.definitions
+        let ids = definitions.map(\.id)
+        try check(Set(ids).count == ids.count, "Generator identifiers must be unique")
+        try check(ids == WallpaperGeneration.generators.map(\.id), "Every catalog entry supports generation")
+        for definition in definitions {
+            try check(!definition.name.isEmpty && !definition.symbol.isEmpty, "Generator presentation is complete")
+            try check(WallpaperGeneration.name(for: definition.id) == definition.name, "Catalog names are consistent")
+            try check((definition.sample == nil) == (definition.id == GradientGenerator.id),
+                      "Every patterned generator supplies a sampler")
+            try check((1...12).contains(definition.minimumArchiveVersion), "Generator archive version is supported")
+        }
+        try check(WallpaperGeneration.name(for: "unknown-generator") == "Gradient" &&
+                  WallpaperGeneration.pattern(for: "unknown-generator") == nil,
+                  "Unknown saved identifiers retain their fallback behavior")
     }
 
     private static func checkGenerationActions(_ composition: WallpaperComposition) throws {
@@ -413,7 +436,7 @@ enum WallpaperEditing {
 
         var contours = waves
         contours.generatorID = WallpaperGeneration.contoursID
-        contours.adjustments = WallpaperAdjustments(saturation: 12, locks: [.complexity], complexity: 65, blur: 40, tone: .dark)
+        contours.adjustments = WallpaperAdjustments(saturation: 12, locks: [.complexity], complexity: 65, blur: 40, tone: .default)
         try await library.saveActive(contours)
         let newDraft = try require(JSONSerialization.jsonObject(with: Data(contentsOf: draftFile)) as? [String: Any])
         try check(newDraft["version"] as? Int == 3, "New look settings and Contours use version 3")
@@ -518,20 +541,20 @@ enum WallpaperEditing {
         let restoredOldLayer = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: legacyEncoded))
         try check(restoredOldLayer.contourStyle == .legacyLayered, "Previously saved layered contours open as legacy")
 
-        let futureArchive = Data(#"{"version":13}"#.utf8)
+        let futureArchive = Data(#"{"version":15}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.save(composition, named: "Future")
             throw Failure(description: "An unsupported library version was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(13) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
         do {
             _ = try await library.duplicate(original.id)
             throw Failure(description: "An unsupported library version was duplicated")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(13) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
         do {
             _ = try await library.delete(UUID())
             throw Failure(description: "An unsupported library version was modified")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(13) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected save leaves the library file intact")
     }
 
@@ -562,13 +585,186 @@ enum WallpaperEditing {
 
         await reopenedDrafts.flush()
         let file = directory.appending(path: "active-wallpaper.json")
-        let futureArchive = Data(#"{"version":13}"#.utf8)
+        let futureArchive = Data(#"{"version":15}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.saveActive(edited)
             throw Failure(description: "An unsupported active wallpaper was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(13) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
         try check(Data(contentsOf: file) == futureArchive, "A new draft leaves an unsupported saved draft intact")
+    }
+
+    @MainActor
+    private static func checkHistory(_ composition: WallpaperComposition) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = WallpaperLibrary(directory: directory)
+        let drafts = WallpaperDrafts(library: library)
+        let editor = WallpaperEditor(composition: composition, drafts: drafts)
+        await editor.restoreDraft()
+        editor.generate(.newVariation, undo: nil, seed: 201)
+        let variation = editor.composition
+        editor.generate(.newColors, undo: nil, seed: 202)
+        let colors = editor.composition
+        editor.switchGenerator(to: WallpaperGeneration.wavesID, undo: nil, seed: 203)
+        let switched = editor.composition
+        await drafts.flush()
+        let history = try await WallpaperLibrary(directory: directory).history()
+        try check(history.count == 4, "Initial and generated wallpapers are recorded")
+        try check(history.map(\.composition) == [switched, colors, variation, composition],
+                  "History preserves exact compositions in newest-first order")
+        try check(history.map(\.action) == ["Change Generator", "New Colors", "New Variation", "New Wallpaper"],
+                  "History identifies each generation action")
+        try check(Set(history.map(\.id)).count == history.count, "History entries have unique identities")
+        let file = directory.appending(path: "generation-history.json")
+        let futureArchive = Data(#"{"version":15}"#.utf8)
+        try futureArchive.write(to: file)
+        do {
+            try await library.recordGeneration(composition, action: "New Wallpaper")
+            throw Failure(description: "An unsupported history was overwritten")
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
+        try check(Data(contentsOf: file) == futureArchive, "A rejected generation leaves newer history intact")
+    }
+
+    private static func checkBrushAndTone(_ composition: WallpaperComposition) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = WallpaperLibrary(directory: directory)
+        var edited = composition
+        edited.adjustments.tone = .dark
+        edited.brushStrokes = [BrushStroke(radius: 0.12, strength: 1.4,
+            dabs: [BrushDab(center: GradientPoint(x: 0.5, y: 0.5), dx: 0.12, dy: 0.04)])]
+        try check(edited.isValid, "An editable brush stroke is valid")
+        try await library.save(edited, named: "Brush")
+        let restored = try await WallpaperLibrary(directory: directory).entries()
+        try check(restored.first?.composition == edited, "Brush stroke and tone survive reopening")
+        let archive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appending(path: "wallpaper-library.json"))) as? [String: Any])
+        try check(archive["version"] as? Int == 13, "New tone and brush settings use a protected archive version")
+        let plain = try GradientRenderer.image(for: edited.gradient, width: 100, height: 100,
+                                               adjustments: edited.adjustments)
+        let bent = try GradientRenderer.image(for: edited.gradient, width: 100, height: 100,
+                                              adjustments: edited.adjustments, brushStrokes: edited.brushStrokes)
+        try check(plain.dataProvider?.data != bent.dataProvider?.data, "Brush stroke affects rendered artwork")
+        var invisible = edited.brushStrokes
+        invisible[0].strength = 0
+        let neutral = try GradientRenderer.image(for: edited.gradient, width: 100, height: 100,
+                                                 adjustments: edited.adjustments, brushStrokes: invisible)
+        try check(plain.dataProvider?.data == neutral.dataProvider?.data, "Zero brush strength restores the underlying artwork")
+        var older = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(composition)) as? [String: Any])
+        older.removeValue(forKey: "brushStrokes")
+        let decoded = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: older))
+        try check(decoded.brushStrokes.isEmpty, "Older compositions open without brush strokes")
+        let legacyTone = try JSONDecoder().decode(WallpaperTone.self, from: Data(#""dark""#.utf8))
+        try check(legacyTone == .default, "Previously saved Dark tone retains its rendering")
+        let color = GradientColor(red: 0.2, green: 0.3, blue: 0.4)
+        try check(GradientRenderer.tonalColor(color, tone: .default, shift: 0) == color,
+                  "Default tone preserves the selected color")
+        let brighter = GradientRenderer.tonalColor(color, tone: .light, shift: 0.2)
+        let darker = GradientRenderer.tonalColor(color, tone: .dark, shift: -0.1)
+        func luma(_ c: GradientColor) -> Double { c.red * 0.2126 + c.green * 0.7152 + c.blue * 0.0722 }
+        try check(abs(luma(brighter) - luma(color) - 0.2) < 0.00001 &&
+                  abs(luma(darker) - luma(color) + 0.1) < 0.00001,
+                  "Tone shifts palette luminance by the same amount")
+    }
+
+    private static func checkAurora(_ composition: WallpaperComposition) throws {
+        var gradient = composition.gradient
+        gradient.stops = GradientPalette.starter.first { $0.name == "Deep Ocean" }!.stops()
+        let low = try GradientRenderer.image(for: gradient, width: 120, height: 120,
+                                             adjustments: WallpaperAdjustments(complexity: 0, tone: .default),
+                                             generatorID: WallpaperGeneration.auroraID)
+        let high = try GradientRenderer.image(for: gradient, width: 120, height: 120,
+                                              adjustments: WallpaperAdjustments(complexity: 100, tone: .default),
+                                              generatorID: WallpaperGeneration.auroraID)
+        let lowPixels = try require(low.dataProvider?.data) as Data
+        let highPixels = try require(high.dataProvider?.data) as Data
+        try check(lowPixels != highPixels, "Aurora complexity changes the curtain")
+        var luminousColor = false
+        for offset in stride(from: 0, to: highPixels.count, by: 4) {
+            let red = Int(highPixels[offset]), green = Int(highPixels[offset + 1]), blue = Int(highPixels[offset + 2])
+            if max(red, green, blue) > 160 && max(red, green, blue) - min(red, green, blue) > 15 {
+                luminousColor = true
+                break
+            }
+        }
+        try check(luminousColor, "Aurora includes bright, palette-colored light")
+    }
+
+    private static func checkObjects(_ composition: WallpaperComposition) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = WallpaperLibrary(directory: directory)
+        for (number, generator) in [WallpaperGeneration.glassArcsID, WallpaperGeneration.planetsID,
+                                    WallpaperGeneration.earthID, WallpaperGeneration.auroraID, WallpaperGeneration.magneticFieldsID].enumerated() {
+            let seed = UInt64(320 + number)
+            let generated = try require(WallpaperGeneration.switching(composition, to: generator, seed: seed))
+            let again = try require(WallpaperGeneration.switching(composition, to: generator, seed: seed))
+            try check(generated == again, "Generated object identities are deterministic")
+            let objects = try require(generated.objects)
+            try check(!objects.isEmpty && objects.allSatisfy(\.isValid), "Generator creates valid editable objects")
+            let legacy = try GradientRenderer.image(for: generated.gradient, width: 120, height: 120,
+                                                     adjustments: generated.adjustments, generatorID: generator)
+            let layered = try GradientRenderer.image(for: generated.gradient, width: 120, height: 120,
+                                                      adjustments: generated.adjustments, generatorID: generator, objects: objects)
+            let legacyBytes = try require(legacy.dataProvider?.data) as Data
+            let layerBytes = try require(layered.dataProvider?.data) as Data
+            let difference = zip(legacyBytes, layerBytes).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+            try check(Double(difference) / Double(legacyBytes.count) < 0.2,
+                      "Extracted objects preserve the legacy appearance")
+            if generator == WallpaperGeneration.glassArcsID || generator == WallpaperGeneration.magneticFieldsID {
+                var symmetric = generated
+                symmetric.setSymmetry(85)
+                let expected = try GradientRenderer.image(for: symmetric.gradient, width: 120, height: 120,
+                    adjustments: symmetric.adjustments, generatorID: generator)
+                let actual = try GradientRenderer.image(for: symmetric.gradient, width: 120, height: 120,
+                    adjustments: symmetric.adjustments, generatorID: generator, objects: symmetric.objects)
+                let expectedBytes = try require(expected.dataProvider?.data) as Data
+                let actualBytes = try require(actual.dataProvider?.data) as Data
+                let error = zip(expectedBytes, actualBytes).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+                try check(Double(error) / Double(expectedBytes.count) < 0.2,
+                          "Symmetry moves generated objects consistently")
+            }
+            var edited = generated
+            edited.objects?[0].center.x += 0.15
+            edited.objects?[0].rotation = 30
+            let moved = try GradientRenderer.image(for: edited.gradient, width: 120, height: 120,
+                                                    adjustments: edited.adjustments, generatorID: generator, objects: edited.objects)
+            try check(moved.dataProvider?.data != layered.dataProvider?.data, "Moving an object changes the rendering")
+            edited.objects?[0].isVisible = false
+            try await library.save(edited, named: generator)
+            let restored = try await library.entries()
+            try check(restored.first?.composition == edited, "Object position and visibility survive reopening")
+        }
+        let archive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appending(path: "wallpaper-library.json"))) as? [String: Any])
+        try check(archive["version"] as? Int == 14, "Object layers use a protected archive version")
+    }
+
+    private static func checkPrism(_ composition: WallpaperComposition) throws {
+        var altered = composition.gradient
+        altered.flipColors()
+        let first = try GradientRenderer.image(for: composition.gradient, width: 100, height: 100,
+                                                generatorID: WallpaperGeneration.prismsID, prismStyle: .waves)
+        let recolored = try GradientRenderer.image(for: altered, width: 100, height: 100,
+                                                    generatorID: WallpaperGeneration.prismsID, prismStyle: .waves)
+        let hypernova = try GradientRenderer.image(for: altered, width: 100, height: 100,
+                                                    generatorID: WallpaperGeneration.prismsID, prismStyle: .hypernova)
+        try check(first.dataProvider?.data != hypernova.dataProvider?.data, "Hypernova is distinct")
+        var saved = composition
+        saved.prismStyle = .hypernova
+        let reopened = try JSONDecoder().decode(WallpaperComposition.self, from: JSONEncoder().encode(saved))
+        try check(reopened.prismStyle == .hypernova, "Hypernova style survives saving")
+        try check(first.dataProvider?.data == recolored.dataProvider?.data, "Prism ignores the chosen palette")
+        var old = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
+        old["generatorID"] = WallpaperGeneration.prismsID
+        for style in ["crystals", "blobs"] {
+            old["prismStyle"] = style
+            let object = WallpaperObject(kind: .aurora, center: GradientPoint(x: 0.5, y: 0.5), radius: 0.3)
+            var objectJSON = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(object)) as? [String: Any])
+            objectJSON["kind"] = style == "crystals" ? "prismCrystal" : "prismBlob"
+            old["objects"] = [objectJSON]
+            let migrated = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: old))
+            try check(migrated.prismStyle == .waves && migrated.objects == nil, "Removed Prism styles reopen as Waves")
+        }
     }
 
     private static func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {

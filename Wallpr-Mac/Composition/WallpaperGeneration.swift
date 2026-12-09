@@ -22,11 +22,21 @@ struct ColorCompatibleGenerator: Sendable {
     let generate: @Sendable (UInt64, [GradientStop]) -> GradientWallpaper
 }
 
+/// One built-in generator's presentation, archive requirement, and pixel sampler.
+/// IDs are persisted in saved compositions and must never be repurposed.
+struct WallpaperGeneratorDefinition {
+    let id: String
+    let name: String
+    let symbol: String
+    let isBeta: Bool
+    let minimumArchiveVersion: Int
+    let sample: PatternSampler?
+}
+
 enum WallpaperGeneration {
     static let wavesID = "waves"
     static let contoursID = "contours"
     static let auroraID = "aurora"
-    static let orbitsID = "orbits"
     static let prismsID = "prisms"
     static let liquidInkID = "liquid-ink"
     static let causticsID = "caustics"
@@ -38,44 +48,66 @@ enum WallpaperGeneration {
     static let planetsID = "planets-and-stars"
     static let starfieldID = "starfield"
     static let earthID = "earth-from-orbit"
-    static let version9IDs = [glassArcsID, planetsID, starfieldID, earthID]
-    static let version8IDs = [layeredPaperID, magneticFieldsID]
-    static let version6IDs = [auroraID, orbitsID, prismsID, liquidInkID, causticsID]
-    static let version7IDs = [liquidMetalID, dichroicFilmID]
-    static let generators = ([GradientGenerator.id, wavesID, contoursID] + version6IDs + version7IDs + version8IDs + version9IDs).map { id in
-        ColorCompatibleGenerator(id: id, accepts: { $0.count >= 2 }, generate: { seed, stops in
-            GradientGenerator.vary(stops: stops, seed: seed, selection: id == GradientGenerator.id ? .random : .linear)
+    static let definitions: [WallpaperGeneratorDefinition] = [
+        .init(id: GradientGenerator.id, name: "Gradient", symbol: "circle.lefthalf.filled", isBeta: false,
+              minimumArchiveVersion: 1, sample: nil),
+        .init(id: wavesID, name: "Waves", symbol: "water.waves", isBeta: false,
+              minimumArchiveVersion: 2, sample: WavesPattern.sample),
+        .init(id: contoursID, name: "Contours", symbol: "mountain.2", isBeta: false,
+              minimumArchiveVersion: 3, sample: ContoursPattern.sample),
+        .init(id: auroraID, name: "Aurora", symbol: "sparkles", isBeta: false,
+              minimumArchiveVersion: 6, sample: AuroraPattern.sample),
+        .init(id: prismsID, name: "Prisms", symbol: "triangle", isBeta: false,
+              minimumArchiveVersion: 6, sample: PrismsPattern.sample),
+        .init(id: liquidInkID, name: "Liquid Ink", symbol: "drop", isBeta: true,
+              minimumArchiveVersion: 6, sample: LiquidInkPattern.sample),
+        .init(id: causticsID, name: "Light Caustics", symbol: "sun.max", isBeta: true,
+              minimumArchiveVersion: 6, sample: CausticsPattern.sample),
+        .init(id: liquidMetalID, name: "Liquid Metal", symbol: "drop.fill", isBeta: true,
+              minimumArchiveVersion: 7, sample: LiquidMetalPattern.sample),
+        .init(id: dichroicFilmID, name: "Dichroic Film", symbol: "sparkle", isBeta: true,
+              minimumArchiveVersion: 7, sample: DichroicFilmPattern.sample),
+        .init(id: layeredPaperID, name: "Layered Paper", symbol: "square.3.layers.3d", isBeta: true,
+              minimumArchiveVersion: 8, sample: LayeredPaperPattern.sample),
+        .init(id: magneticFieldsID, name: "Magnetic Fields", symbol: "lines.measurement.horizontal", isBeta: true,
+              minimumArchiveVersion: 8, sample: MagneticFieldsPattern.sample),
+        .init(id: glassArcsID, name: "Glass Arcs", symbol: "circle.lefthalf.striped.horizontal", isBeta: true,
+              minimumArchiveVersion: 9, sample: GlassArcsPattern.sample),
+        .init(id: planetsID, name: "Planets & Stars", symbol: "globe.americas", isBeta: true,
+              minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: true, isEarth: false) }),
+        .init(id: starfieldID, name: "Starfield", symbol: "sparkles", isBeta: true,
+              minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: false, isEarth: false) }),
+        .init(id: earthID, name: "Earth from Orbit", symbol: "globe.europe.africa", isBeta: true,
+              minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: false, isEarth: true) }),
+    ]
+
+    static let version6IDs = definitions.filter { $0.minimumArchiveVersion == 6 }.map(\.id)
+    static let version7IDs = definitions.filter { $0.minimumArchiveVersion == 7 }.map(\.id)
+    static let version8IDs = definitions.filter { $0.minimumArchiveVersion == 8 }.map(\.id)
+    static let version9IDs = definitions.filter { $0.minimumArchiveVersion == 9 }.map(\.id)
+
+    static let generators = definitions.map { definition in
+        ColorCompatibleGenerator(id: definition.id, accepts: { $0.count >= 2 }, generate: { seed, stops in
+            GradientGenerator.vary(stops: stops, seed: seed,
+                                   selection: definition.id == GradientGenerator.id ? .random : .linear)
         })
     }
 
-    static func name(for id: String) -> String {
-        switch id {
-        case wavesID: "Waves"
-        case contoursID: "Contours"
-        case auroraID: "Aurora"
-        case orbitsID: "Orbits"
-        case prismsID: "Prisms"
-        case liquidInkID: "Liquid Ink"
-        case causticsID: "Light Caustics"
-        case liquidMetalID: "Liquid Metal"
-        case dichroicFilmID: "Dichroic Film"
-        case layeredPaperID: "Layered Paper"
-        case magneticFieldsID: "Magnetic Fields"
-        case glassArcsID: "Glass Arcs"
-        case planetsID: "Planets & Stars"
-        case starfieldID: "Starfield"
-        case earthID: "Earth from Orbit"
-        default: "Gradient"
-        }
+    static func definition(for id: String) -> WallpaperGeneratorDefinition? {
+        definitions.first { $0.id == id }
     }
 
+    static func name(for id: String) -> String { definition(for: id)?.name ?? "Gradient" }
+    static func pattern(for id: String) -> PatternSampler? { definition(for: id)?.sample }
+
     static func switching(_ composition: WallpaperComposition, to id: String, seed: UInt64) -> WallpaperComposition? {
-        guard id != composition.generatorID, generators.contains(where: { $0.id == id }) else { return nil }
+        guard id != composition.generatorID, let generator = generators.first(where: { $0.id == id }),
+              generator.accepts(composition.gradient.stops.map(\.color)) else { return nil }
         var result = composition
         result.generatorID = id
         result.shapeSelection = .random
-        result.gradient = GradientGenerator.vary(stops: composition.gradient.stops, seed: seed,
-                                                 selection: id == GradientGenerator.id ? .random : .linear)
+        result.gradient = generator.generate(seed, composition.gradient.stops)
+        result.objects = WallpaperObject.generated(for: id, seed: seed, symmetry: result.adjustments.symmetry)
         return result.isValid ? result : nil
     }
 
@@ -118,6 +150,13 @@ enum WallpaperGeneration {
                                           adjustments: randomizedLook(seed: seed, preserving: composition.adjustments),
                                           generatorID: target.id, exportSize: composition.exportSize,
                                           exportFormat: composition.exportFormat)
+        }
+        if case .newWallpaper = action { result.prismStyle = composition.prismStyle }
+        switch action {
+        case .newWallpaper, .newVariation, .differentGenerator:
+            result.objects = WallpaperObject.generated(for: result.generatorID, seed: seed, symmetry: result.adjustments.symmetry)
+        case .newColors, .flipColors:
+            break
         }
         return result.isValid ? result : nil
     }

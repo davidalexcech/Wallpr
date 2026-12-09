@@ -8,9 +8,10 @@ struct WallpaperLook: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             Picker("Tone", selection: Binding(
-                get: { editor.composition.adjustments.tone ?? (editor.composition.adjustments.brightness < 0 ? .dark : .light) },
+                get: { editor.composition.adjustments.tone ?? .default },
                 set: { tone in editor.change("Change Tone", undo: undo) { $0.adjustments.tone = tone } }
             )) {
+                Text("Default").tag(WallpaperTone.default)
                 Text("Dark").tag(WallpaperTone.dark)
                 Text("Light").tag(WallpaperTone.light)
             }
@@ -21,7 +22,10 @@ struct WallpaperLook: View {
             }
             Button("Reset Look") {
                 finishAdjustment()
-                editor.change("Reset Look", undo: undo) { $0.adjustments.resetValues() }
+                editor.change("Reset Look", undo: undo) {
+                    $0.setSymmetry(0)
+                    $0.adjustments.resetValues()
+                }
             }
             .disabled(WallpaperAdjustment.allCases.filter { $0 != .brightness }.allSatisfy { editor.composition.adjustments[$0] == 0 })
             .help("Reset all look values while keeping their locks")
@@ -36,7 +40,10 @@ struct WallpaperLook: View {
         let value = Binding {
             editor.composition.adjustments[adjustment]
         } set: { value in
-            editor.change("Adjust \(label)", undo: undo) { $0.adjustments[adjustment] = value }
+            editor.change("Adjust \(label)", undo: undo) {
+                if adjustment == .symmetry { $0.setSymmetry(value) }
+                else { $0.adjustments[adjustment] = value }
+            }
         }
 
         return VStack(alignment: .leading, spacing: 5) {
@@ -49,7 +56,10 @@ struct WallpaperLook: View {
                     .accessibilityLabel("\(label) value")
                 Button {
                     finishAdjustment()
-                    editor.change("Reset \(label)", undo: undo) { $0.adjustments[adjustment] = 0 }
+                    editor.change("Reset \(label)", undo: undo) {
+                        if adjustment == .symmetry { $0.setSymmetry(0) }
+                        else { $0.adjustments[adjustment] = 0 }
+                    }
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
                 }

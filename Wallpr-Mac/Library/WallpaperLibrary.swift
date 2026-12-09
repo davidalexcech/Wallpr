@@ -7,6 +7,18 @@ struct SavedWallpaper: Identifiable, Codable, Equatable, Sendable {
     let composition: WallpaperComposition
 }
 
+struct HistoryWallpaper: Identifiable, Codable, Equatable, Sendable {
+    let id: UUID
+    let action: String
+    let generatedAt: Date
+    let composition: WallpaperComposition
+}
+
+extension Notification.Name {
+    static let wallpaperLibraryChanged = Notification.Name("wallpaperLibraryChanged")
+    static let wallpaperHistoryChanged = Notification.Name("wallpaperHistoryChanged")
+}
+
 actor WallpaperLibrary {
     static let shared = WallpaperLibrary(directory: URL.applicationSupportDirectory.appending(path: "Wallpr"))
 
@@ -38,6 +50,16 @@ actor WallpaperLibrary {
         }
     }
 
+    private struct HistoryArchive: Codable {
+        let version: Int
+        let entries: [HistoryWallpaper]
+
+        init(entries: [HistoryWallpaper]) {
+            self.entries = entries
+            version = entries.map { WallpaperLibrary.archiveVersion(for: $0.composition) }.max() ?? 1
+        }
+    }
+
     private struct Draft: Codable {
         var version = 1
         let composition: WallpaperComposition
@@ -50,10 +72,18 @@ actor WallpaperLibrary {
 
     private let directory: URL
     private var file: URL { directory.appending(path: "wallpaper-library.json") }
+    private var historyFile: URL { directory.appending(path: "generation-history.json") }
     private var draftFile: URL { directory.appending(path: "active-wallpaper.json") }
 
     init(directory: URL) {
         self.directory = directory
+    }
+
+    func location() -> URL { file }
+
+    func backup(to destination: URL) throws {
+        let data = try Data(contentsOf: file)
+        try data.write(to: destination, options: .atomic)
     }
 
     func entries() throws -> [SavedWallpaper] {
@@ -107,6 +137,22 @@ actor WallpaperLibrary {
         return (items, copy.id)
     }
 
+    func history() throws -> [HistoryWallpaper] {
+        guard let archive = try read(HistoryArchive.self, from: historyFile) else { return [] }
+        guard archive.entries.allSatisfy({ $0.composition.isValid }),
+              Set(archive.entries.map(\.id)).count == archive.entries.count else {
+            throw LibraryError.invalidComposition
+        }
+        return archive.entries
+    }
+
+    func recordGeneration(_ composition: WallpaperComposition, action: String) throws {
+        guard composition.isValid else { throw LibraryError.invalidComposition }
+        var items = try history()
+        items.insert(HistoryWallpaper(id: UUID(), action: action, generatedAt: .now, composition: composition), at: 0)
+        try write(HistoryArchive(entries: items), to: historyFile)
+    }
+
     private func validatedName(_ name: String) throws -> String {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw LibraryError.invalidName }
@@ -135,7 +181,7 @@ actor WallpaperLibrary {
         }
         let decoder = JSONDecoder()
         let version = try decoder.decode(Version.self, from: data).version
-        guard (1...12).contains(version) else { throw LibraryError.unsupportedVersion(version) }
+        guard (1...14).contains(version) else { throw LibraryError.unsupportedVersion(version) }
         return try decoder.decode(type, from: data)
     }
 
@@ -147,16 +193,17 @@ actor WallpaperLibrary {
 
     private static func archiveVersion(for composition: WallpaperComposition) -> Int {
         let look = composition.adjustments
+        if composition.objects != nil { return 14 }
+        if look.tone == .dark || look.tone == .light || !composition.brushStrokes.isEmpty { return 13 }
         if composition.contourStyle == .layered { return 12 }
         if composition.contourStyle == .legacyLayered { return 11 }
         if composition.waveStyle != .flowing { return 10 }
-        if WallpaperGeneration.version9IDs.contains(composition.generatorID) { return 9 }
-        if WallpaperGeneration.version8IDs.contains(composition.generatorID) { return 8 }
-        if WallpaperGeneration.version7IDs.contains(composition.generatorID) { return 7 }
-        if WallpaperGeneration.version6IDs.contains(composition.generatorID) { return 6 }
+        let generatorVersion = WallpaperGeneration.definition(for: composition.generatorID)?.minimumArchiveVersion ??
+            (composition.generatorID == GradientGenerator.id ? 1 : 2)
+        if generatorVersion >= 6 { return generatorVersion }
         if !composition.extraWarps.isEmpty { return 5 }
         if composition.warp != ArtworkWarp() { return 4 }
-        if composition.generatorID == WallpaperGeneration.contoursID || look.tone != nil || look.blur != 0 ||
+        if generatorVersion >= 3 || look.tone != nil || look.blur != 0 ||
             look.complexity != 0 || look.symmetry != 0 || look.locks.contains(.blur) ||
             look.locks.contains(.complexity) || look.locks.contains(.symmetry) { return 3 }
         return composition.generatorID != GradientGenerator.id || composition.exportFormat == .heif ? 2 : 1

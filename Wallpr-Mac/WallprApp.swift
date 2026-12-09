@@ -12,9 +12,34 @@ struct WallprApp: App {
         .defaultSize(width: 1120, height: 720)
 
         Window("History", id: "history") {
-            LegacyHistoryView()
+            WallpaperHistoryView { WallpaperWindowCoordinator.shared.open($0) }
         }
-        .defaultSize(width: 940, height: 680)
+        .defaultSize(width: 780, height: 500)
+
+        Window("Library", id: "library") {
+            WallpaperLibraryView { WallpaperWindowCoordinator.shared.open($0) }
+        }
+        .defaultSize(width: 780, height: 500)
+    }
+}
+
+@MainActor
+final class WallpaperWindowCoordinator {
+    static let shared = WallpaperWindowCoordinator()
+    private weak var editor: WallpaperEditor?
+    private weak var undo: UndoManager?
+
+    func target(_ editor: WallpaperEditor, undo: UndoManager?) {
+        self.editor = editor
+        self.undo = undo
+    }
+
+    func open(_ composition: WallpaperComposition) {
+        var selected = composition
+        if selected.adjustments.tone == nil {
+            selected.adjustments.tone = selected.adjustments.brightness < 0 ? .default : .light
+        }
+        editor?.change("Open Wallpaper", undo: undo) { $0 = selected }
     }
 }
 

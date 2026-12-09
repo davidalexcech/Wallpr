@@ -109,7 +109,7 @@ enum WallpaperExporter {
                                                width: request.size.width, height: request.size.height,
                                                framing: composition.framing, adjustments: composition.adjustments,
                                                viewport: request.size, generatorID: composition.generatorID,
-                                               warp: composition.warp, extraWarps: composition.extraWarps, waveStyle: composition.waveStyle, contourStyle: composition.contourStyle)
+                                               warp: composition.warp, extraWarps: composition.extraWarps, waveStyle: composition.waveStyle, contourStyle: composition.contourStyle, brushStrokes: composition.brushStrokes, objects: composition.objects, prismStyle: composition.prismStyle)
         try Task.checkCancellation()
 
         let manager = FileManager.default

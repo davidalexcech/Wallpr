@@ -124,8 +124,8 @@ enum GradientGeneration {
         let count = 4
         var used: Set<Int> = []
         for level in 0..<12 {
-            let before = GradientRenderer.contourBandIndex(level: Double(level) + 0.49, count: count)
-            let after = GradientRenderer.contourBandIndex(level: Double(level) + 0.51, count: count)
+            let before = ContoursPattern.contourBandIndex(level: Double(level) + 0.49, count: count)
+            let after = ContoursPattern.contourBandIndex(level: Double(level) + 0.51, count: count)
             try check(after == (before + 1) % count, "Each contour line changes to the next palette color")
             used.insert(before)
         }
@@ -216,7 +216,7 @@ enum GradientGeneration {
             for y in stride(from: 0, to: image.height, by: 9) {
                 for x in stride(from: 0, to: image.width, by: 9) {
                     let offset = y * image.bytesPerRow + x * 4
-                    if WallpaperGeneration.version9IDs.contains(id) && id != WallpaperGeneration.glassArcsID {
+                    if (WallpaperGeneration.version9IDs.contains(id) && id != WallpaperGeneration.glassArcsID) || id == WallpaperGeneration.prismsID {
                         try check(data[offset + 3] == 255, "\(id) keeps distant space opaque")
                     } else {
                         try check(data[offset] > 15 && data[offset + 1] > 15 && data[offset + 2] > 15,
@@ -236,8 +236,8 @@ enum GradientGeneration {
                 for offset in [0.2, 0.5, 0.8] {
                     let px = (Double(x) + offset) / 65
                     let py = (Double(y) + offset) / 65
-                    let a = GradientRenderer.starLight(x: px, y: py, seed: 39, complexity: 0)
-                    let b = GradientRenderer.starLight(x: px, y: py, seed: 39, complexity: 1)
+                    let a = SpacePattern.starLight(x: px, y: py, seed: 39, complexity: 0)
+                    let b = SpacePattern.starLight(x: px, y: py, seed: 39, complexity: 1)
                     try check(a == 0 || a == b, "Increasing star density retains existing stars")
                     if a > 0 { low += 1 }
                     if b > 0 { high += 1 }

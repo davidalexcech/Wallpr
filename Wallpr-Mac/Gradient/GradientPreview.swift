@@ -21,6 +21,9 @@ struct GradientPreview: View {
         let extraWarps: [ArtworkWarp]
         let waveStyle: WaveStyle
         let contourStyle: ContourStyle
+        let brushStrokes: [BrushStroke]
+        let objects: [WallpaperObject]?
+        let prismStyle: PrismStyle
     }
 
     private var request: Request {
@@ -31,7 +34,7 @@ struct GradientPreview: View {
         return Request(gradient: composition.gradient, framing: composition.framing,
                        adjustments: adjustments, viewport: viewport,
                        sampleSize: viewport.downsampled(by: divisor), generatorID: composition.generatorID,
-                       warp: composition.warp, extraWarps: composition.extraWarps, waveStyle: composition.waveStyle, contourStyle: composition.contourStyle)
+                       warp: composition.warp, extraWarps: composition.extraWarps, waveStyle: composition.waveStyle, contourStyle: composition.contourStyle, brushStrokes: composition.brushStrokes, objects: composition.objects, prismStyle: composition.prismStyle)
     }
 
     var body: some View {
@@ -59,7 +62,7 @@ struct GradientPreview: View {
                                        width: request.sampleSize.width, height: request.sampleSize.height,
                                        framing: request.framing, adjustments: request.adjustments,
                                        viewport: request.viewport, generatorID: request.generatorID, warp: request.warp,
-                                       extraWarps: request.extraWarps, waveStyle: request.waveStyle, contourStyle: request.contourStyle)
+                                       extraWarps: request.extraWarps, waveStyle: request.waveStyle, contourStyle: request.contourStyle, brushStrokes: request.brushStrokes, objects: request.objects, prismStyle: request.prismStyle)
         }
         do {
             let result = try await withTaskCancellationHandler {

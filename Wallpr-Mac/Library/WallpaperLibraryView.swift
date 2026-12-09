@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct WallpaperLibraryView: View {
     private enum SortOrder: String, CaseIterable {
@@ -12,6 +13,7 @@ struct WallpaperLibraryView: View {
         case radial = "Radial"
         case angular = "Angular"
     }
+    var embedded = false
     let onOpen: (WallpaperComposition) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -134,7 +136,16 @@ struct WallpaperLibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             HStack {
-                Button("Cancel") { dismiss() }
+                Menu("Library File") {
+                    Button("Show in Finder") {
+                        Task {
+                            let url = await WallpaperLibrary.shared.location()
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    }
+                    Button("Save Backup…") { backup() }
+                }
+                Button("Close") { dismiss() }.opacity(embedded ? 0 : 1).disabled(embedded)
                     .keyboardShortcut(.cancelAction)
                 Button("Rename…") {
                     if let selectedEntry {
@@ -153,7 +164,7 @@ struct WallpaperLibraryView: View {
                 Button("Open") {
                     if let selectedEntry {
                         onOpen(selectedEntry.composition)
-                        dismiss()
+                        if !embedded { dismiss() }
                     }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -161,13 +172,10 @@ struct WallpaperLibraryView: View {
             }
             .padding(14)
         }
-        .frame(width: 740, height: 380)
-        .task {
-            do {
-                entries = try await WallpaperLibrary.shared.entries()
-            } catch {
-                loadError = error.localizedDescription
-            }
+        .frame(minWidth: 740, minHeight: 380)
+        .task { await reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .wallpaperLibraryChanged)) { _ in
+            Task { await reload() }
         }
         .accessibilityLabel("Wallpaper Library")
         .alert("Rename Wallpaper", isPresented: Binding(
@@ -191,6 +199,28 @@ struct WallpaperLibraryView: View {
         )) {
             Button("OK") { operationError = nil }
         } message: { Text(operationError ?? "") }
+    }
+
+    private func backup() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Wallpr Library Backup.json"
+        panel.canCreateDirectories = true
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task {
+                do { try await WallpaperLibrary.shared.backup(to: url) }
+                catch { operationError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func reload() async {
+        do {
+            entries = try await WallpaperLibrary.shared.entries()
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+        }
     }
 
     private func rename(_ id: UUID, to name: String) {

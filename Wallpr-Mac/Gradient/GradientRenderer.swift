@@ -1,9 +1,13 @@
 import CoreGraphics
 import CoreImage
 import Foundation
+import Metal
 
 enum GradientRenderer {
-    private static let blurContext = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
+    private static let gpuBlurContext: CIContext? = MTLCreateSystemDefaultDevice().map {
+        CIContext(mtlDevice: $0, options: [.cacheIntermediates: false])
+    }
+    private static let cpuBlurContext = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
     enum RenderError: Error {
         case invalidSize
         case imageCreationFailed
@@ -16,7 +20,8 @@ enum GradientRenderer {
                       adjustments: WallpaperAdjustments = WallpaperAdjustments(),
                       viewport: WallpaperSize? = nil, generatorID: String = GradientGenerator.id,
                       warp: ArtworkWarp = ArtworkWarp(), extraWarps: [ArtworkWarp] = [],
-                      waveStyle: WaveStyle = .flowing, contourStyle: ContourStyle = .flowing) throws -> CGImage {
+                      waveStyle: WaveStyle = .flowing, contourStyle: ContourStyle = .flowing,
+                      brushStrokes: [BrushStroke] = [], objects: [WallpaperObject]? = nil, prismStyle: PrismStyle = .waves) throws -> CGImage {
         let viewport = viewport ?? WallpaperSize(width: width, height: height)
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: 4)
         let (byteCount, imageOverflow) = rowBytes.multipliedReportingOverflow(by: height)
@@ -25,13 +30,29 @@ enum GradientRenderer {
         }
 
         let grain = adjustments.grain * 0.28
-        let gradient = GradientRamp(stops: wallpaper.stops, smoothEnds: generatorID == GradientGenerator.id && wallpaper.geometry.shape == .angular)
-        let ramp = (0...4096).map { sample in
-            let color = gradient.color(at: Double(sample) / 4096)
-            let toned = adjustments.tone.map { tonalColor(color, tone: $0) } ?? color
+        let spectrum: [UInt32] = prismStyle == .hypernova ?
+            [0x06031B, 0x11107C, 0x046BFF, 0x00DBFF, 0x19108A, 0x6E00CC, 0xEC00D4, 0xFF7135, 0xF9D56B] :
+            [0xE64360, 0xFFA84B, 0xF9E67D, 0x65DAAF, 0x52B9F2, 0x9C80E9, 0xE64360]
+        let prismStops = spectrum.enumerated().map {
+            GradientStop(id: $0.offset, color: GradientColor(hex: UInt32($0.element)), position: Double($0.offset) / Double(spectrum.count - 1))
+        }
+        let gradient = GradientRamp(stops: generatorID == WallpaperGeneration.prismsID ? prismStops : wallpaper.stops, smoothEnds: generatorID == GradientGenerator.id && wallpaper.geometry.shape == .angular)
+        let colors = (0...4096).map { gradient.color(at: Double($0) / 4096) }
+        let luminances = colors.map { $0.red * 0.2126 + $0.green * 0.7152 + $0.blue * 0.0722 }
+        let shift: Double
+        switch adjustments.tone {
+        case .light: shift = (1 - (luminances.max() ?? 1)) * 0.20
+        case .dark: shift = -(luminances.min() ?? 0) * 0.20
+        default: shift = 0
+        }
+        let ramp = colors.map { color in
+            let toned = adjustments.tone.map { tonalColor(color, tone: $0, shift: shift) } ?? color
             return adjusted(toned, brightness: adjustments.tone == nil ? adjustments.brightness : 0,
                             saturation: adjustments.saturation)
         }
+        let auroraRamp = generatorID == WallpaperGeneration.auroraID ? colors.map {
+            adjusted($0, brightness: 0, saturation: adjustments.saturation)
+        } : []
         let last = Double(ramp.count - 1)
         let canvasWidth = Double(WallpaperCanvas.size.width)
         let canvasHeight = Double(WallpaperCanvas.size.height)
@@ -42,43 +63,53 @@ enum GradientRenderer {
         let stepY = crop.height * canvasHeight / Double(height)
         let project = projection(for: wallpaper.geometry, width: canvasWidth, height: canvasHeight)
         let mapping = framing.mapping(aspect: WallpaperCanvas.aspect)
-        let basePosition: (Double, Double) -> Double = { x, y in
-            let point = mapping.artworkPoint(GradientPoint(x: x / canvasWidth, y: y / canvasHeight))
-            if generatorID == GradientGenerator.id {
-                return project(point.x * canvasWidth, point.y * canvasHeight)
-            }
-            // Non-gradient generators use their own seeded pattern, not the saved gradient geometry.
-            return point.y
-        }
         let phase = Double(wallpaper.seed % 10_000) / 10_000 * 2 * Double.pi
         let isWaves = generatorID == WallpaperGeneration.wavesID
-        let isContours = generatorID == WallpaperGeneration.contoursID
-        let isAurora = generatorID == WallpaperGeneration.auroraID
-        let isOrbits = generatorID == WallpaperGeneration.orbitsID
-        let isPrisms = generatorID == WallpaperGeneration.prismsID
-        let isLiquidInk = generatorID == WallpaperGeneration.liquidInkID
-        let isCaustics = generatorID == WallpaperGeneration.causticsID
-        let isLiquidMetal = generatorID == WallpaperGeneration.liquidMetalID
-        let isDichroicFilm = generatorID == WallpaperGeneration.dichroicFilmID
-        let isLayeredPaper = generatorID == WallpaperGeneration.layeredPaperID
-        let isMagneticFields = generatorID == WallpaperGeneration.magneticFieldsID
-        let isGlassArcs = generatorID == WallpaperGeneration.glassArcsID
-        let isPlanets = generatorID == WallpaperGeneration.planetsID
-        let isStarfield = generatorID == WallpaperGeneration.starfieldID
-        let isEarth = generatorID == WallpaperGeneration.earthID
-        let isSpace = isPlanets || isStarfield || isEarth
         let complexity = adjustments.complexity / 100
         let symmetry = adjustments.symmetry / 100
-        let prismOffset = 0.12 * sin(phase)
-        let causticsFrequency = 5 + 7 * complexity
-        let causticsDistortion = 1.4 * (1 - 0.7 * symmetry)
+        let sampler = WallpaperGeneration.pattern(for: generatorID)
+        let visibleObjects = objects.map { $0.filter(\.isVisible) }
+        let pairedAurora: Bool
+        if let items = visibleObjects, items.count == 2, items[0].kind == .aurora, items[1].kind == .aurora {
+            pairedAurora = items[0].variant == 0 && items[1].variant == 1 &&
+                items[0].center == items[1].center && items[0].radius == items[1].radius &&
+                items[0].rotation == items[1].rotation
+        } else {
+            pairedAurora = false
+        }
+        let patternContext = PatternContext(wallpaper: wallpaper, phase: phase, complexity: complexity,
+                                            symmetry: symmetry, stepX: stepX, stepY: stepY,
+                                            canvasWidth: canvasWidth, canvasHeight: canvasHeight,
+                                            waveStyle: waveStyle, contourStyle: contourStyle, prismStyle: prismStyle,
+                                            prismOffset: 0.12 * sin(phase), causticsFrequency: 5 + 7 * complexity,
+                                            causticsDistortion: 1.4 * (1 - 0.7 * symmetry),
+                                            objects: visibleObjects.map { $0.map(PatternObject.init) },
+                                            pairedAurora: pairedAurora)
         let bends = ([warp] + extraWarps).filter { $0.dx != 0 || $0.dy != 0 }
+        // Index brush dabs by canvas cell so export cost depends on nearby strokes.
+        let gridSize = 16
+        var brushGrid = Array(repeating: [(BrushDab, Double, Double)](), count: gridSize * gridSize)
+        for stroke in brushStrokes where stroke.strength > 0 {
+            for dab in stroke.dabs {
+                let reach = stroke.radius * 2
+                let minX = max(0, Int(floor((dab.center.x - reach) * Double(gridSize))))
+                let maxX = min(gridSize - 1, Int(floor((dab.center.x + reach) * Double(gridSize))))
+                let minY = max(0, Int(floor((dab.center.y - reach) * Double(gridSize))))
+                let maxY = min(gridSize - 1, Int(floor((dab.center.y + reach) * Double(gridSize))))
+                if minX <= maxX && minY <= maxY {
+                    for row in minY...maxY {
+                        for column in minX...maxX {
+                            brushGrid[row * gridSize + column].append((dab, stroke.radius, stroke.strength))
+                        }
+                    }
+                }
+            }
+        }
         let coordinates = (0..<width).map { left + (Double($0) + 0.5) * stepX }
         // Wave offsets depend on only one axis each, so avoid trigonometry per pixel.
-        let waveY: [Double] = isWaves ? (0..<width).map { x -> Double in
-            let angle = coordinates[x] / canvasWidth * 2 * .pi + phase * 0.7
-            return canvasHeight * ((0.06 + complexity * 0.06) * sin(angle) +
-                                   complexity * 0.022 * sin(angle * 2 - phase))
+        let waveY: [Double] = isWaves ? coordinates.map {
+            WavesPattern.verticalOffset(x: $0, canvasWidth: canvasWidth, canvasHeight: canvasHeight,
+                                        phase: phase, complexity: complexity)
         } : []
         var pixels = Data(count: byteCount)
         try pixels.withUnsafeMutableBytes { rawBuffer in
@@ -86,9 +117,8 @@ enum GradientRenderer {
             for y in 0..<height {
                 try Task.checkCancellation()
                 let centerY = top + (Double(y) + 0.5) * stepY
-                let angleY = centerY / canvasHeight * 2 * .pi + phase
-                let waveX = isWaves ? canvasWidth * ((0.12 + complexity * 0.12) * sin(angleY) +
-                    complexity * 0.035 * sin(angleY * 2 + phase)) : 0
+                let waveX = isWaves ? WavesPattern.horizontalOffset(y: centerY, canvasWidth: canvasWidth,
+                    canvasHeight: canvasHeight, phase: phase, complexity: complexity) : 0
                 let noiseRow = wallpaper.seed ^ (UInt64(y) &* 0xBF58476D1CE4E5B9)
                 var offset = y * rowBytes
 
@@ -103,280 +133,57 @@ enum GradientRenderer {
                         px -= bend.dx * canvasWidth * influence
                         py -= bend.dy * canvasHeight * influence
                     }
-                    var value = basePosition(px, py)
-                    var highlight = 0.0
-                    var shadow = 0.0
-                    var spaceLight = 0.0
-                    if isContours {
-                        // Broad, irregular peaks and basins form a continuous elevation field.
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = point.x - 0.5
-                        let y = point.y - 0.5
-                        let warpedX = x + 0.06 * sin(y * 6 + phase)
-                        let warpedY = y + 0.05 * sin(x * 7 - phase * 0.7)
-                        let hillX = warpedX + 0.20 + 0.08 * sin(phase)
-                        let hillY = warpedY + 0.10 + 0.06 * cos(phase)
-                        let valleyX = warpedX - 0.23 + 0.06 * cos(phase)
-                        let valleyY = warpedY - 0.18 + 0.07 * sin(phase)
-                        let peak = exp(-(hillX * hillX * 9 + hillY * hillY * 13))
-                        let basin = exp(-(valleyX * valleyX * 12 + valleyY * valleyY * 8))
-                        let foldX = warpedX * 8 + phase
-                        let foldY = warpedY * 7 - phase * 0.4
-                        let folds = sin(foldX) * cos(foldY)
-                        let detailX = warpedX * 17 + warpedY * 5 + phase
-                        let detailY = warpedY * 13 - warpedX * 4
-                        let detail = sin(detailX) * cos(detailY) * complexity
-                        let naturalElevation = 0.48 + 0.34 * peak - 0.28 * basin + 0.09 * folds + 0.035 * detail
-                        // Blend the whole terrain into a centered radial field; do not reflect a half-map.
-                        let radius = hypot(x, y)
-                        let radialPhase = radius * 6 + phase * 0.3
-                        let radialDetail = radius * 13 + phase
-                        let radialElevation = 0.50 + 0.30 * cos(radialPhase) + 0.05 * complexity * cos(radialDetail)
-                        let elevation = (0...1).clamping(naturalElevation * (1 - symmetry) + radialElevation * symmetry)
-                        let frequency = 10 + 14 * complexity
-                        let levels = elevation * frequency
-                        let distance = abs((levels - floor(levels)) - 0.5)
-                        // Estimate the local slope so contours stay thin on flat terrain too.
-                        let naturalDX = -6.12 * hillX * peak + 6.72 * valleyX * basin + 0.72 * cos(foldX) * cos(foldY) +
-                            0.035 * complexity * (17 * cos(detailX) * cos(detailY) + 4 * sin(detailX) * sin(detailY))
-                        let naturalDY = -8.84 * hillY * peak + 4.48 * valleyY * basin - 0.63 * sin(foldX) * sin(foldY) +
-                            0.035 * complexity * (5 * cos(detailX) * cos(detailY) - 13 * sin(detailX) * sin(detailY))
-                        let radialSlope = -1.8 * sin(radialPhase) - 0.65 * complexity * sin(radialDetail)
-                        let dx = naturalDX * (1 - symmetry) + radialSlope * x / max(radius, 0.000001) * symmetry
-                        let dy = naturalDY * (1 - symmetry) + radialSlope * y / max(radius, 0.000001) * symmetry
-                        let footprint = max(0.00001, hypot(dx * stepX / canvasWidth, dy * stepY / canvasHeight) * frequency)
-                        let lineWidth = hypot(dx, dy) * frequency * 0.0013
-                        let line = (0...1).clamping((lineWidth + 0.5 * footprint - distance) / footprint)
-                        let indexLine = Int(floor(levels)) % 5 == 0
-                        switch contourStyle {
-                        case .flowing:
-                            value = elevation
-                        case .layered:
-                            let count = wallpaper.stops.count
-                            let band = contourBandIndex(level: levels, count: count)
-                            value = wallpaper.stops[band].position
-                        case .legacyLayered:
-                            let count = wallpaper.stops.count
-                            let band = min(count - 1, Int(elevation * Double(count)))
-                            value = wallpaper.stops[band].position
-                        }
-                        shadow = line * (indexLine ? 0.48 : 0.28)
-                    } else if isWaves {
-                        // Broad, overlapping ribbons extend beyond the canvas instead of ending at its edges.
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let angle = point.x * 2 * .pi + phase * 0.7
-                        let curve = (0.06 + complexity * 0.06) * sin(angle) +
-                            complexity * 0.022 * sin(angle * 2 - phase)
-                        let flow = point.y + curve * 2.8 + 0.12 * value +
-                            0.055 * sin(point.y * 2 * .pi + phase)
-                        let turn = flow * (1.3 + complexity * 0.8) + phase / (2 * .pi)
-                        let ridge = sin(turn * 2 * .pi)
-                        value = 0.5 + 0.5 * ridge
-                        switch waveStyle {
-                        case .flowing:
-                            let edge = max(0, 1 - abs(ridge) * 7)
-                            highlight = edge * edge * 0.13
-                        case .soft:
-                            break
-                        case .layered:
-                            // Each band uses a complete editable color stop, including additional stops.
-                            let band = Int(floor(turn * Double(wallpaper.stops.count)))
-                            let count = wallpaper.stops.count
-                            let index = ((band % count) + count) % count
-                            value = wallpaper.stops[index].position
-                        }
-                    } else if isAurora {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = point.x - 0.5
-                        let y = point.y - 0.5
-                        let sweep = y + 0.2 * sin(x * 3.5 + phase) * (1 - 0.75 * symmetry)
-                        let folds = sin(x * (5 + complexity * 8) + phase + sweep * 5)
-                        let curtain = exp(-abs(sweep + folds * 0.035 * complexity) * (3.5 + complexity * 2))
-                        value = 0.5 + (value - 0.5) * 0.45 + curtain * (0.32 + 0.15 * folds * complexity)
-                        highlight = curtain * (0.07 + 0.10 * complexity * max(0, folds))
-                    } else if isOrbits {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = (point.y - 0.5) * (1.45 - 0.45 * symmetry)
-                        let radius = hypot(x, y)
-                        let rings = cos((radius * (4 + 8 * complexity) + 0.12 * value) * 2 * .pi + phase)
-                        let rim = pow(max(0, rings), 8)
-                        value = 0.5 + 0.25 * sin(radius * 4 + phase) + 0.22 * value + 0.16 * rings
-                        highlight = rim * (0.10 + 0.10 * complexity)
-                    } else if isPrisms {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = point.y - 0.5
-                        let ridge = abs(y + x * (0.45 * (1 - symmetry)) + prismOffset)
-                        let facets = abs(x) * 0.35 + ridge * (1.3 + 0.7 * complexity)
-                        let reflections = sin(facets * (8 + 12 * complexity) + phase)
-                        value = 0.25 + value * 0.45 + facets * 0.55 + reflections * 0.08 * complexity
-                        highlight = exp(-ridge * (25 + 25 * complexity)) * 0.18
-                    } else if isLiquidInk {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = point.y - 0.5
-                        let radius = hypot(x, y)
-                        let swirl = (0.5 + complexity * 2.2) * exp(-radius * 1.8) * (1 - 0.7 * symmetry)
-                        let flow = x * cos(swirl) - y * sin(swirl) +
-                            0.12 * sin(y * (6 + complexity * 8) + phase)
-                        value = 0.5 + 0.45 * sin(flow * (4 + 5 * complexity) + phase + value)
-                        highlight = 0.05 * complexity * max(0, sin(flow * 18 + phase))
-                    } else if isCaustics {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = point.y - 0.5
-                        let a = sin(x * causticsFrequency + causticsDistortion * sin(y * 4 + phase) + phase)
-                        let b = sin(y * causticsFrequency - causticsDistortion * sin(x * 4 - phase) - phase)
-                        let interference = (a + b) * 0.5
-                        let glint = pow(max(0, 1 - abs(interference) * (3 + 5 * complexity)), 2)
-                        value = 0.5 + value * 0.25 + interference * 0.25
-                        highlight = glint * (0.12 + 0.14 * complexity)
-                    } else if isLiquidMetal {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = point.y - 0.5
-                        let warp = sin(y * 5 + phase) * (0.18 + complexity * 0.12) * (1 - 0.7 * symmetry)
-                        let reflection = sin((x + warp) * (8 + complexity * 8) + value * 2 + phase)
-                        let secondary = sin(y * 9 - x * 4 + phase) * complexity * 0.12
-                        value = 0.5 + 0.38 * reflection + secondary
-                        let glare = max(0, reflection)
-                        highlight = glare * glare * glare * (0.18 + complexity * 0.1)
-                    } else if isDichroicFilm {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = point.y - 0.5
-                        let curve = y + 0.3 * sin(x * 3 + phase) * (1 - 0.7 * symmetry)
-                        let bands = sin(curve * (8 + 12 * complexity) + 2 * value + phase)
-                        let sheen = max(0, 1 - abs(curve) * 2)
-                        value = 0.5 + 0.32 * bands + 0.16 * (value - 0.5)
-                        highlight = sheen * (0.08 + 0.1 * complexity * max(0, bands))
-                    } else if isLayeredPaper {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = point.y - 0.5
-                        // Each quantized band is a sheet, with a narrow shadow below its cut edge.
-                        let curve = y + (1 - 0.75 * symmetry) * (0.12 * sin(x * 3 + phase) +
-                            0.04 * complexity * sin(x * 7 - phase))
-                        let layers = curve * (4 + 5 * complexity) + phase / (2 * .pi)
-                        let edge = layers - floor(layers)
-                        value = 0.18 + 0.14 * floor(layers) + 0.18 * value
-                        shadow = 0.20 * exp(-edge * 16)
-                        highlight = 0.045 * exp(-edge * 35)
-                    } else if isMagneticFields {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = point.y - 0.5
-                        // Difference of angles around two poles traces continuous dipole field lines.
-                        let skew = (1 - symmetry) * 0.18 * sin(phase)
-                        let angle = atan2(y - skew, x + 0.3) - atan2(y + skew, x - 0.3)
-                        let lines = cos(angle * (4 + (8 * complexity).rounded()))
-                        let filament = pow(max(0, lines), 12)
-                        value = 0.22 + 0.42 * value + 0.18 * lines
-                        highlight = filament * 0.24
-                    } else if isGlassArcs {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = point.y - 0.5
-                        var glass = 0.0
-                        var rim = 0.0
-                        for index in 0..<4 {
-                            let i = Double(index)
-                            let cx = (i - 1.5) * 0.22 * (1 - 0.6 * symmetry) + 0.1 * sin(phase + i)
-                            let cy = (i - 1.5) * 0.09
-                            let radius = hypot((x - cx) * (1.0 + i * 0.12), (y - cy) * 1.5)
-                            let edge = abs(radius - (0.27 + i * 0.055))
-                            let strength = index < 2 ? 1.0 : complexity
-                            glass += strength * max(0, 1 - edge * 6) * 0.12
-                            rim += strength * exp(-edge * 65) * 0.1
-                        }
-                        value = 0.2 + 0.55 * value + glass
-                        highlight = min(0.7, rim)
-                    } else if isSpace {
-                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                        let x = (point.x - 0.5) * WallpaperCanvas.aspect
-                        let y = point.y - 0.5
-                        let band = y + (1 - symmetry) * (0.22 * x + 0.08 * sin(x * 4 + phase))
-                        let nebula = exp(-band * band * 18) * (0.12 + 0.10 * complexity)
-                        value = 0.2 + 0.35 * value + nebula
-                        shadow = 0.76 - nebula
-                        spaceLight = starLight(x: x, y: y, seed: wallpaper.seed, complexity: complexity)
-                        if isPlanets || isEarth {
-                            let cx = isEarth ? 0.0 : 0.12 * sin(phase)
-                            let cy = isEarth ? 0.0 : 0.05 * cos(phase)
-                            let radius = isEarth ? 0.32 : 0.25
-                            let dx = (x - cx) / radius
-                            let dy = (y - cy) / radius
-                            let distance = hypot(dx, dy)
-                            if distance < 1 {
-                                let z = sqrt(max(0, 1 - distance * distance))
-                                let illumination = max(0.12, min(1, 0.35 + 0.65 * (z * 0.8 - dx * 0.5 - dy * 0.3)))
-                                if isEarth {
-                                    // Procedural land and clouds avoid dependence on external texture assets.
-                                    let longitude = atan2(dx, max(0.001, z)) + phase
-                                    let latitude = asin((-1...1).clamping(dy))
-                                    let terrain = sin(longitude * 3 + sin(latitude * 5)) +
-                                        0.55 * sin(longitude * 7 - latitude * 8) + 0.3 * cos(longitude * 13 + latitude * 11)
-                                    let land = terrain > 0.42 ? 1.0 : 0.0
-                                    let clouds = max(0, sin(longitude * 12 + sin(latitude * 9) * 2 + phase) - 0.72)
-                                    value = 0.18 + 0.48 * land + 0.18 * abs(latitude) / (.pi / 2)
-                                    shadow = 1 - illumination * (0.68 + 0.22 * z)
-                                    spaceLight = clouds * illumination * 0.5
-                                } else {
-                                    let bands = sin(dy * (15 + 10 * complexity) + 2 * sin(dx * 5 + phase))
-                                    value = 0.35 + 0.24 * bands + 0.18 * value
-                                    shadow = 1 - illumination * 0.85
-                                    spaceLight = 0
-                                }
-                            } else if isEarth {
-                                spaceLight += exp(-abs(distance - 1) * 28) * 0.22
-                            } else {
-                                let ring = abs((y - cy) / radius + 0.18 * dx)
-                                if abs(dx) < 1.65 && ring < 0.10 && (distance >= 1 || dy > 0) {
-                                    spaceLight += (1 - ring / 0.10) * 0.25
-                                }
-                            }
-                        }
-                        if isPlanets {
-                            // Extra bodies are fixed by seed, so changing detail never moves them.
-                            let count = 1 + Int(wallpaper.seed % 3)
-                            if count > 1 {
-                                for index in 1..<count {
-                                    let i = Double(index)
-                                    let moonX = -0.46 + 0.26 * (i - 1) + 0.08 * sin(phase + i)
-                                    let moonY = -0.25 + 0.43 * (i - 1)
-                                    let moonRadius = 0.075 + 0.015 * i
-                                    let mx = (x - moonX) / moonRadius
-                                    let my = (y - moonY) / moonRadius
-                                    let distance = hypot(mx, my)
-                                    if distance < 1 {
-                                        let z = sqrt(max(0, 1 - distance * distance))
-                                        value = 0.35 + 0.18 * sin(my * 12 + phase + i) + 0.12 * value
-                                        shadow = 1 - max(0.1, min(0.9, 0.25 + 0.6 * z - 0.3 * mx))
-                                        spaceLight = 0
-                                    }
-                                }
+                    if !brushStrokes.isEmpty {
+                        let nx = centerX / canvasWidth
+                        let ny = centerY / canvasHeight
+                        let column = min(gridSize - 1, max(0, Int(nx * Double(gridSize))))
+                        let row = min(gridSize - 1, max(0, Int(ny * Double(gridSize))))
+                        for (dab, radius, strength) in brushGrid[row * gridSize + column] {
+                            let dx = nx - dab.center.x
+                            let dy = ny - dab.center.y
+                            let distance = dx * dx + dy * dy
+                            if distance < 4 * radius * radius {
+                                let influence = exp(-distance / (radius * radius * 0.5)) * strength
+                                px -= dab.dx * canvasWidth * influence
+                                py -= dab.dy * canvasHeight * influence
                             }
                         }
                     }
-                    if !isWaves && !isContours && !isAurora && !isOrbits && !isPrisms && !isLiquidInk && !isCaustics && !isLiquidMetal && !isDichroicFilm && !isLayeredPaper && !isMagneticFields && !isGlassArcs && !isSpace {
-                        if generatorID == GradientGenerator.id && (0...1).contains(value) {
+                    let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                    var sample = PatternSample(value: generatorID == GradientGenerator.id ?
+                        project(point.x * canvasWidth, point.y * canvasHeight) : point.y)
+                    if let sampler {
+                        sample = sampler(PatternInput(point: point, value: sample.value), patternContext)
+                    } else {
+                        if generatorID == GradientGenerator.id && (0...1).contains(sample.value) {
                             // Detail adjusts contrast smoothly without creating additional bands.
-                            value += complexity * 0.12 * value * (1 - value) * (2 * value - 1)
+                            sample.value += complexity * 0.12 * sample.value * (1 - sample.value) * (2 * sample.value - 1)
                         }
-                        let centered = 1 - abs(2 * (0...1).clamping(value) - 1)
-                        value = value * (1 - symmetry) + centered * symmetry
+                        let centered = 1 - abs(2 * (0...1).clamping(sample.value) - 1)
+                        sample.value = sample.value * (1 - symmetry) + centered * symmetry
                     }
+                    let value = sample.value
+                    let highlight = sample.highlight
+                    let shadow = sample.shadow
+                    let spaceLight = sample.spaceLight
                     // Gradients extend their end colors; patterned generators continue by reflection.
                     let repeated = value - floor(value / 2) * 2
                     let position = generatorID == GradientGenerator.id ? (0...1).clamping(value) :
                         (repeated <= 1 ? repeated : 2 - repeated)
-                    let sample = position * last
-                    let index = Int(sample)
-                    let fraction = sample - Double(index)
+                    let rampSample = position * last
+                    let index = Int(rampSample)
+                    let fraction = rampSample - Double(index)
                     let base = ramp[index] + (ramp[min(index + 1, ramp.count - 1)] - ramp[index]) * fraction
-                    let shaded = base * (1 - shadow)
-                    let color = shaded + (SIMD3(repeating: 1) - shaded) * min(1, highlight + spaceLight)
+                    let background = generatorID == WallpaperGeneration.auroraID ? ramp[ramp.count / 2] : base
+                    let shaded = background * (1 - shadow)
+                    var color = shaded + (SIMD3(repeating: 1) - shaded) * min(1, highlight + spaceLight)
+                    if sample.auroraGlow > 0 {
+                        let source = auroraRamp[index] + (auroraRamp[min(index + 1, auroraRamp.count - 1)] - auroraRamp[index]) * fraction
+                        let luma = source.x * 0.2126 + source.y * 0.7152 + source.z * 0.0722
+                        let lift = max(0, (0.62 - luma) / max(1 - luma, 0.000001))
+                        let luminous = source + (SIMD3(repeating: 1) - source) * lift
+                        color = color * (1 - sample.auroraGlow) + luminous * sample.auroraGlow
+                    }
                     let noise = noise(x: x, row: noiseRow)
                     let dither = noise + (adjustments.blur == 0 ? grain : 0) * (noise - 0.5)
                     buffer[offset] = quantize(color.x, offset: dither)
@@ -402,7 +209,8 @@ enum GradientRenderer {
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let input = CIImage(cgImage: image).clampedToExtent()
         let blurred = input.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius]).cropped(to: bounds)
-        guard let output = blurContext.createCGImage(blurred, from: bounds, format: .RGBA8, colorSpace: space) else {
+        guard let output = gpuBlurContext?.createCGImage(blurred, from: bounds, format: .RGBA8, colorSpace: space) ??
+                           cpuBlurContext.createCGImage(blurred, from: bounds, format: .RGBA8, colorSpace: space) else {
             throw RenderError.imageCreationFailed
         }
         try Task.checkCancellation()
@@ -435,39 +243,20 @@ enum GradientRenderer {
         return finalImage
     }
 
-    // Contour lines lie at half-integer levels; change colors at those same lines.
-    static func contourBandIndex(level: Double, count: Int) -> Int {
-        let band = Int(floor(level + 0.5))
-        return ((band % count) + count) % count
-    }
-
-    // Stable artwork-space cells keep the star catalogue fixed across preview and export sizes.
-    static func starLight(x: Double, y: Double, seed: UInt64, complexity: Double) -> Double {
-        let scale = 65.0
-        let sx = x * scale
-        let sy = y * scale
-        let ix = Int64(floor(sx))
-        let iy = Int64(floor(sy))
-        var hash = UInt64(bitPattern: ix) &* 0x9E3779B97F4A7C15 ^ UInt64(bitPattern: iy) &* 0xBF58476D1CE4E5B9 ^ seed
-        hash = (hash ^ (hash >> 30)) &* 0xBF58476D1CE4E5B9
-        hash = (hash ^ (hash >> 27)) &* 0x94D049BB133111EB
-        hash ^= hash >> 31
-        let selection = Double(hash & 0xFFFF) / 65535
-        guard selection < 0.025 + 0.22 * complexity else { return 0 }
-        let fx = Double((hash >> 16) & 255) / 255
-        let fy = Double((hash >> 24) & 255) / 255
-        let distance = hypot(sx - floor(sx) - fx, sy - floor(sy) - fy)
-        let brightness = 0.35 + 0.65 * Double((hash >> 32) & 255) / 255
-        return brightness * max(0, 1 - distance * 5)
-    }
-
-    private static func tonalColor(_ color: GradientColor, tone: WallpaperTone) -> GradientColor {
+    static func tonalColor(_ color: GradientColor, tone: WallpaperTone, shift: Double) -> GradientColor {
         let value = SIMD3(color.red, color.green, color.blue)
         let luma = color.red * 0.2126 + color.green * 0.7152 + color.blue * 0.0722
-        let target = tone == .dark ? 0.04 + 0.50 * luma : 0.42 + 0.54 * luma
-        let result: SIMD3<Double>
-        if target < luma { result = value * (target / max(luma, 0.000001)) }
-        else { result = value + (SIMD3(repeating: 1) - value) * ((target - luma) / max(1 - luma, 0.000001)) }
+        if tone == .default { return color }
+        // A common luminance offset preserves contrast across the selected palette.
+        // Reduce chroma only as needed to keep every channel in gamut.
+        let target = (0...1).clamping(luma + shift)
+        let delta = value - SIMD3(repeating: luma)
+        var scale = 1.0
+        for channel in 0..<3 {
+            if delta[channel] > 0 { scale = min(scale, (1 - target) / delta[channel]) }
+            else if delta[channel] < 0 { scale = min(scale, -target / delta[channel]) }
+        }
+        let result = SIMD3(repeating: target) + delta * max(0, scale)
         return GradientColor(red: result.x, green: result.y, blue: result.z)
     }
 

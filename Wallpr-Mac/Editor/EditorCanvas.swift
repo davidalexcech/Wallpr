@@ -8,6 +8,14 @@ struct EditorCanvas: View {
     @State private var showsHandles = false
     @State private var showsWarp = false
     @State private var selectedBend = 0
+    @State private var showsBrush = false
+    @State private var showsArtworkEdit = false
+    @State private var selectedStroke: UUID?
+    @State private var brushRadius = 0.1
+    @State private var inspectorTab = InspectorTab.appearance
+    @State private var selectedObject: UUID?
+
+    private enum InspectorTab: String, CaseIterable { case appearance = "Appearance", edit = "Shape & Edit" }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -58,7 +66,7 @@ struct EditorCanvas: View {
         return ZStack {
             GradientPreview(composition: editor.composition, isEditing: editor.isEditing)
                 .contentShape(Rectangle())
-                .onTapGesture { if editor.composition.generatorID == GradientGenerator.id && !showsWarp { showsHandles.toggle() } }
+                .onTapGesture { if editor.composition.generatorID == GradientGenerator.id && !showsWarp && !showsBrush && !showsArtworkEdit { showsHandles.toggle() } }
                 .help(editor.composition.generatorID == GradientGenerator.id ?
                       (showsHandles ? "Click to hide shape handles" : "Click to edit the gradient") : "Wallpaper preview")
             if showsHandles && editor.composition.generatorID == GradientGenerator.id {
@@ -66,6 +74,16 @@ struct EditorCanvas: View {
             }
             if showsWarp {
                 WarpHandles(editor: editor, size: size, selectedBend: $selectedBend)
+            }
+            if showsArtworkEdit {
+                ArtworkHandles(editor: editor, size: size)
+            }
+            if inspectorTab == .edit, let selectedObject, !showsBrush, !showsWarp, !showsArtworkEdit,
+               editor.composition.objects?.contains(where: { $0.id == selectedObject }) == true {
+                ObjectHandles(editor: editor, size: size, id: selectedObject)
+            }
+            if showsBrush {
+                BrushCanvas(editor: editor, size: size, radius: brushRadius, selected: $selectedStroke)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -75,16 +93,126 @@ struct EditorCanvas: View {
     }
 
     private var inspector: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(editor.composition.generatorID == GradientGenerator.id ? "Shape & Bend" :
-                     (editor.composition.generatorID == WallpaperGeneration.wavesID ? "Waves & Bend" :
-                     (editor.composition.generatorID == WallpaperGeneration.contoursID ? "Contours & Bend" : "Bend"))).font(.headline).padding(.horizontal, 16).padding(.top, 16)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                inspectorButton(.appearance, symbol: "slider.horizontal.3", label: "Appearance")
+                inspectorButton(.edit, symbol: "square.3.layers.3d", label: "Shape & Edit")
+            }
+            .padding(12)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if inspectorTab == .edit {
+                Text("Shape & Edit").font(.headline).padding(.horizontal, 16).padding(.top, 16)
+                layerPanel
                 VStack(alignment: .leading, spacing: 10) {
                     if editor.composition.generatorID == GradientGenerator.id {
                         Picker("Shape", selection: shapeSelection) {
                             ForEach(GradientShapeSelection.allCases, id: \.self) { option in
                                 Text(option.rawValue.capitalized).tag(option)
+                            }
+                        }
+
+                    }
+                    if editor.composition.generatorID == GradientGenerator.id {
+                        Button(showsHandles ? "Done Editing Shape" : "Edit Gradient Shape") {
+                            previewDevice = nil
+                            showsWarp = false
+                            showsBrush = false
+                            showsArtworkEdit = false
+                            showsHandles.toggle()
+                        }
+                    }
+                    Divider().padding(.vertical, 4)
+                    Text("Artwork").font(.subheadline.weight(.semibold))
+                    Button(showsArtworkEdit ? "Done Editing Artwork" : "Move, Rotate & Scale") {
+                        previewDevice = nil
+                        showsHandles = false
+                        showsWarp = false
+                        showsBrush = false
+                        showsArtworkEdit.toggle()
+                    }
+                    Button("Reset Artwork Transform") {
+                        editor.change("Reset Artwork Transform", undo: undo) { $0.framing = ArtworkTransform() }
+                    }
+                    .disabled(editor.composition.framing == ArtworkTransform())
+                    Text("Transform the whole artwork with the canvas handles.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Divider().padding(.vertical, 4)
+                    Text("Bend Brush").font(.subheadline.weight(.semibold))
+                    Button(showsBrush ? "Done Painting" : "Paint Bends") {
+                        previewDevice = nil
+                        showsHandles = false
+                        showsWarp = false
+                        showsArtworkEdit = false
+                        showsBrush.toggle()
+                    }
+                    HStack {
+                        Text("Brush Size")
+                        Slider(value: $brushRadius, in: 0.02...0.25)
+                            .accessibilityLabel("Brush size")
+                    }
+                    if !editor.composition.brushStrokes.isEmpty {
+                        Picker("Stroke", selection: $selectedStroke) {
+                            Text("Select a stroke").tag(nil as UUID?)
+                            ForEach(Array(editor.composition.brushStrokes.enumerated()), id: \.element.id) { index, stroke in
+                                Text("Stroke \(index + 1)").tag(Optional(stroke.id))
+                            }
+                        }
+                        if let id = selectedStroke,
+                           let stroke = editor.composition.brushStrokes.first(where: { $0.id == id }) {
+                            HStack {
+                                Text("Size")
+                                Slider(value: strokeValue(id, keyPath: \.radius), in: 0.02...0.25,
+                                       onEditingChanged: { strokeEditing($0, title: "Resize Brush Stroke") })
+                                    .accessibilityLabel("Selected stroke size")
+                            }
+                            HStack {
+                                Text("Strength")
+                                Slider(value: strokeValue(id, keyPath: \.strength), in: 0...2,
+                                       onEditingChanged: { strokeEditing($0, title: "Adjust Brush Strength") })
+                                    .accessibilityLabel("Selected stroke strength")
+                            }
+                            Button("Delete Stroke", systemImage: "trash") {
+                                editor.change("Delete Brush Stroke", undo: undo) { $0.brushStrokes.removeAll { $0.id == stroke.id } }
+                                selectedStroke = nil
+                            }
+                        }
+                    }
+                    Text(editor.composition.brushStrokes.count >= 24 ?
+                         "The brush supports up to 24 strokes. Delete a stroke to paint another." :
+                         "Drag across the artwork to paint a bend. Select a stroke to change it later.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if editor.composition.warp != ArtworkWarp() || !editor.composition.extraWarps.isEmpty {
+                        DisclosureGroup("Earlier Bends") {
+                            Button(showsWarp ? "Done Editing Bends" : "Edit Earlier Bends") {
+                                previewDevice = nil
+                                showsBrush = false
+                                showsHandles = false
+                                showsArtworkEdit = false
+                                showsWarp.toggle()
+                            }
+                            Button("Remove Earlier Bends") {
+                                editor.change("Remove Earlier Bends", undo: undo) { $0.warp = ArtworkWarp(); $0.extraWarps = [] }
+                                showsWarp = false
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+                    } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    if editor.composition.generatorID == GradientGenerator.id {
+                        Picker("Shape", selection: shapeSelection) {
+                            ForEach(GradientShapeSelection.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                        }
+                    } else if editor.composition.generatorID == WallpaperGeneration.prismsID {
+                        Picker("Prism Style", selection: Binding(
+                            get: { editor.composition.prismStyle },
+                            set: { style in editor.change("Change Prism Style", undo: undo) { $0.setPrismStyle(style) } }
+                        )) {
+                            ForEach(PrismStyle.allCases, id: \.self) { style in
+                                Text(style.rawValue.capitalized).tag(style)
                             }
                         }
                     } else if editor.composition.generatorID == WallpaperGeneration.wavesID {
@@ -100,56 +228,168 @@ struct EditorCanvas: View {
                             }
                         }
                     }
-                    HStack {
-                        if editor.composition.generatorID == GradientGenerator.id {
-                            Button(showsHandles ? "Done Editing" : "Edit Shape") {
-                                previewDevice = nil
-                                showsWarp = false
-                                showsHandles.toggle()
-                            }
-                        }
-                        Button(showsWarp ? "Done Bending" : "Bend") {
-                            previewDevice = nil
-                            showsHandles = false
-                            showsWarp.toggle()
-                        }
-                    }
-                    HStack {
-                        Button("Add Bend", systemImage: "plus") {
-                            editor.change("Add Bend", undo: undo) {
-                                let position = Double($0.extraWarps.count % 3) * 0.15 + 0.35
-                                $0.extraWarps.append(ArtworkWarp(center: GradientPoint(x: position, y: 0.35)))
-                            }
-                            selectedBend = editor.composition.bends.count - 1
-                            showsWarp = true
-                            showsHandles = false
-                            previewDevice = nil
-                        }
-                        .disabled(editor.composition.bends.count >= 8)
-                        Button("Remove Bend", systemImage: "minus") {
-                            editor.change("Remove Bend", undo: undo) { $0.removeBend(at: selectedBend) }
-                            selectedBend = min(selectedBend, editor.composition.bends.count - 1)
-                        }
-                    }
-                    Button("Reset All Bends") {
-                        editor.change("Reset Bends", undo: undo) { $0.warp = ArtworkWarp(); $0.extraWarps = [] }
-                        selectedBend = 0
-                    }
-                    .disabled(editor.composition.warp == ArtworkWarp() && editor.composition.extraWarps.isEmpty)
-                    Text("Select a bend center, then drag its pull handle. Add up to eight bends.")
-                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(16)
+                if editor.composition.generatorID != WallpaperGeneration.prismsID {
+                    Text("Colors").font(.headline).padding(.horizontal, 16).padding(.top, 16)
+                    GradientColors(editor: editor)
+                    Divider()
                 }
-                .padding(16)
-                Divider()
-                Text("Colors").font(.headline).padding(.horizontal, 16).padding(.top, 16)
-                GradientColors(editor: editor)
-                Divider()
                 Text("Look").font(.headline).padding(.horizontal, 16).padding(.top, 16)
                 WallpaperLook(editor: editor)
+                    }
+                }
             }
         }
         .background(.regularMaterial)
         .accessibilityLabel("Wallpaper Inspector")
+    }
+
+    private func inspectorButton(_ tab: InspectorTab, symbol: String, label: String) -> some View {
+        Button { withAnimation(.easeInOut(duration: 0.18)) { inspectorTab = tab } } label: {
+            Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .foregroundStyle(inspectorTab == tab ? Color.accentColor : Color.primary)
+                .background(inspectorTab == tab ? Color.accentColor.opacity(0.16) : .clear, in: Capsule())
+                .contentShape(Capsule())
+        }.buttonStyle(.plain).wallprGlass().help(label).accessibilityLabel(label)
+         .accessibilityAddTraits(inspectorTab == tab ? .isSelected : [])
+    }
+
+    @ViewBuilder private var layerPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Layers", systemImage: "square.3.layers.3d").font(.subheadline.weight(.semibold))
+                Spacer()
+                if editor.composition.objects != nil {
+                    Button(action: addObject) { Image(systemName: "plus") }
+                        .buttonStyle(.borderless)
+                        .disabled((editor.composition.objects?.count ?? 0) >= 24)
+                        .help("Add an object")
+                        .accessibilityLabel("Add object")
+                }
+            }
+            if let objects = editor.composition.objects {
+                if objects.isEmpty {
+                    Text("No objects. Use + to add one.").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(Array(objects.enumerated().reversed()), id: \.element.id) { index, object in
+                    HStack(spacing: 6) {
+                        Button {
+                            editor.change(object.isVisible ? "Hide Object" : "Show Object", undo: undo) {
+                                if let index = $0.objects?.firstIndex(where: { $0.id == object.id }) {
+                                    $0.objects?[index].isVisible.toggle()
+                                }
+                            }
+                        } label: { Image(systemName: object.isVisible ? "eye" : "eye.slash") }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(object.isVisible ? "Hide \(object.kind.title)" : "Show \(object.kind.title)")
+                        Button {
+                            previewDevice = nil
+                            showsBrush = false
+                            showsWarp = false
+                            showsHandles = false
+                            showsArtworkEdit = false
+                            selectedObject = object.id
+                        } label: {
+                            Label("\(object.kind.title) \(index + 1)", systemImage: object.kind == .glassArc ? "circle" : (object.kind == .aurora ? "sparkles" : (object.kind == .magneticPole ? "magnet" : "globe")))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selectedObject == object.id ? .isSelected : [])
+                    }
+                    .padding(.horizontal, 8)
+                    .background(selectedObject == object.id ? Color.accentColor.opacity(0.20) : .clear,
+                                in: RoundedRectangle(cornerRadius: 5))
+                }
+                HStack {
+                    Button("Move Up", systemImage: "chevron.up") { moveObject(1) }
+                        .help("Move layer forward")
+                    Button("Move Down", systemImage: "chevron.down") { moveObject(-1) }
+                        .help("Move layer backward")
+                    Spacer()
+                    Button("Delete", systemImage: "trash") {
+                        guard let id = selectedObject else { return }
+                        editor.change("Delete Object", undo: undo) { $0.objects?.removeAll { $0.id == id } }
+                        selectedObject = nil
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .disabled(selectedObject == nil)
+                Text("Select a layer to move, resize, or rotate it on the canvas.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if WallpaperObject.generated(for: editor.composition.generatorID,
+                                                seed: editor.composition.gradient.seed,
+                                                symmetry: editor.composition.adjustments.symmetry) != nil {
+                Button("Enable Object Editing") {
+                    editor.change("Enable Object Editing", undo: undo) {
+                        $0.objects = WallpaperObject.generated(for: $0.generatorID, seed: $0.gradient.seed,
+                                                               symmetry: $0.adjustments.symmetry)
+                    }
+                }
+                Text("Turn this saved design’s generated elements into editable layers.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Label("Artwork", systemImage: "photo")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text("This generator uses a continuous effect. You can transform the whole artwork below.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        Divider()
+    }
+
+    private func addObject() {
+        guard let objects = editor.composition.objects, objects.count < 24 else { return }
+        let kind: WallpaperObjectKind
+        switch editor.composition.generatorID {
+        case WallpaperGeneration.glassArcsID: kind = .glassArc
+        case WallpaperGeneration.auroraID: kind = .aurora
+        case WallpaperGeneration.magneticFieldsID: kind = .magneticPole
+        case WallpaperGeneration.earthID: kind = .earth
+        default: kind = .planet
+        }
+        let object = WallpaperObject(kind: kind, center: GradientPoint(x: 0.5, y: 0.5),
+                                     radius: kind == .glassArc ? 0.28 : (kind == .aurora ? 0.35 : (kind == .magneticPole ? 0.1 : 0.15)),
+                                     variant: kind == .planet ? 1 : (kind == .glassArc ? 4 : (kind == .magneticPole ? objects.count % 2 : 0)))
+        editor.change("Add Object", undo: undo) { $0.objects?.append(object) }
+        selectedObject = object.id
+        showsBrush = false
+        showsWarp = false
+        showsHandles = false
+        showsArtworkEdit = false
+        previewDevice = nil
+    }
+
+    private func moveObject(_ direction: Int) {
+        guard let id = selectedObject else { return }
+        editor.change("Reorder Object", undo: undo) {
+            guard let index = $0.objects?.firstIndex(where: { $0.id == id }),
+                  let count = $0.objects?.count else { return }
+            let target = index + direction
+            guard (0..<count).contains(target) else { return }
+            $0.objects?.swapAt(index, target)
+        }
+    }
+
+    private func strokeValue(_ id: UUID, keyPath: WritableKeyPath<BrushStroke, Double>) -> Binding<Double> {
+        Binding {
+            editor.composition.brushStrokes.first(where: { $0.id == id })?[keyPath: keyPath] ?? 0
+        } set: { value in
+            editor.change("Adjust Brush Stroke", undo: undo) {
+                if let index = $0.brushStrokes.firstIndex(where: { $0.id == id }) {
+                    $0.brushStrokes[index][keyPath: keyPath] = value
+                }
+            }
+        }
+    }
+
+    private func strokeEditing(_ editing: Bool, title: String) {
+        if editing { editor.beginInteraction(title) }
+        else { editor.endInteraction(undo: undo) }
     }
 
     private var contourStyle: Binding<ContourStyle> {
@@ -175,6 +415,180 @@ struct EditorCanvas: View {
             editor.change("Change Gradient Shape", undo: undo) { $0.selectShape(selection) }
             showsHandles = selection != .random
             showsWarp = false
+            showsBrush = false
+            showsArtworkEdit = false
+        }
+    }
+}
+
+private struct ObjectHandles: View {
+    @ObservedObject var editor: WallpaperEditor
+    let size: CGSize
+    let id: UUID
+    @Environment(\.undoManager) private var undo
+
+    var body: some View {
+        if let object = editor.composition.objects?.first(where: { $0.id == id }), object.isVisible {
+            let mapping = editor.composition.framing.mapping(aspect: size.width / size.height)
+            let angle = object.rotation * .pi / 180
+            let xFactor = object.kind == .glassArc ? 1 / (1 + Double(object.variant) * 0.12) :
+                (object.kind == .planet && object.variant == 0 ? 1.65 : 1)
+            let yFactor = object.kind == .glassArc ? 1 / 1.5 : 1.0
+            let halfWidth = object.radius * xFactor
+            let halfHeight = object.radius * yFactor
+            let corners = [(-halfWidth, -halfHeight), (halfWidth, -halfHeight),
+                           (halfWidth, halfHeight), (-halfWidth, halfHeight)].map { x, y in
+                screen(GradientPoint(x: object.center.x + (x * cos(angle) - y * sin(angle)) / WallpaperCanvas.aspect,
+                                     y: object.center.y + x * sin(angle) + y * cos(angle)), mapping: mapping)
+            }
+            let center = screen(object.center, mapping: mapping)
+            let top = CGPoint(x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2)
+            let length = max(1, hypot(top.x - center.x, top.y - center.y))
+            let rotate = CGPoint(x: top.x + (top.x - center.x) / length * 24,
+                                 y: top.y + (top.y - center.y) / length * 24)
+            ZStack {
+                CanvasGuide { path in
+                    path.addLines(corners + [corners[0]])
+                    path.addLines([top, rotate])
+                }
+                CanvasHandle("Move \(object.kind.title)", symbol: "arrow.up.and.down.and.arrow.left.and.right", point: center, editor: editor) { location in
+                    let point = mapping.artworkPoint(GradientPoint(x: location.x / size.width, y: location.y / size.height))
+                    update("Move Object") {
+                        $0.center = GradientPoint(x: (-2...3).clamping(point.x), y: (-2...3).clamping(point.y))
+                    }
+                }
+                CanvasHandle("Resize \(object.kind.title)", symbol: "arrow.up.left.and.arrow.down.right", point: corners[2], editor: editor) { location in
+                    let distance = hypot(location.x - center.x, location.y - center.y)
+                    let denominator = size.height * editor.composition.framing.scale * hypot(xFactor, yFactor)
+                    update("Resize Object") { $0.radius = (0.02...1).clamping(distance / max(denominator, 0.001)) }
+                }
+                CanvasHandle("Rotate \(object.kind.title)", symbol: "rotate.right", point: rotate, editor: editor) { location in
+                    let value = atan2(location.x - center.x, center.y - location.y) * 180 / .pi - editor.composition.framing.rotation
+                    let normalized = value - floor((value + 180) / 360) * 360
+                    update("Rotate Object") { $0.rotation = normalized }
+                }
+            }
+        }
+    }
+
+    private func screen(_ point: GradientPoint, mapping: ArtworkMapping) -> CGPoint {
+        let result = mapping.canvasPoint(point)
+        return CGPoint(x: result.x * size.width, y: result.y * size.height)
+    }
+
+    private func update(_ name: String, _ change: (inout WallpaperObject) -> Void) {
+        editor.change(name, undo: undo) {
+            guard let index = $0.objects?.firstIndex(where: { $0.id == id }) else { return }
+            change(&$0.objects![index])
+        }
+    }
+}
+
+private struct BrushCanvas: View {
+    @ObservedObject var editor: WallpaperEditor
+    let size: CGSize
+    let radius: Double
+    @Binding var selected: UUID?
+    @Environment(\.undoManager) private var undo
+    @State private var activeID: UUID?
+    @State private var lastPoint: GradientPoint?
+    @GestureState private var dragging = false
+
+    var body: some View {
+        Rectangle().fill(.clear).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2)
+                .updating($dragging) { _, active, _ in active = true }
+                .onChanged { gesture in
+                    let point = normalized(gesture.location)
+                    if activeID == nil {
+                        guard editor.composition.brushStrokes.count < 24 else { return }
+                        let stroke = BrushStroke(radius: radius)
+                        activeID = stroke.id
+                        selected = stroke.id
+                        lastPoint = normalized(gesture.startLocation)
+                        editor.beginInteraction("Paint Bend")
+                        editor.change("Paint Bend", undo: undo) { $0.brushStrokes.append(stroke) }
+                    }
+                    guard let id = activeID, let previous = lastPoint else { return }
+                    let dx = point.x - previous.x
+                    let dy = point.y - previous.y
+                    guard hypot(dx, dy) >= 0.002 else { return }
+                    editor.change("Paint Bend", undo: undo) {
+                        guard let index = $0.brushStrokes.firstIndex(where: { $0.id == id }) else { return }
+                        let remaining = 128 - $0.brushStrokes[index].dabs.count
+                        guard remaining > 0 else { return }
+                        let steps = min(remaining, max(1, Int(ceil(hypot(dx, dy) / (radius * 0.3)))))
+                        for step in 0..<steps {
+                            let fraction = Double(step) / Double(steps)
+                            let center = GradientPoint(x: previous.x + dx * fraction, y: previous.y + dy * fraction)
+                            $0.brushStrokes[index].dabs.append(BrushDab(center: center,
+                                dx: dx / Double(steps), dy: dy / Double(steps)))
+                        }
+                    }
+                    lastPoint = point
+                }
+                .onEnded { _ in finish() }
+            )
+            .onChange(of: dragging) { _, active in if !active { finish() } }
+            .onDisappear(perform: finish)
+            .accessibilityLabel("Bend brush canvas")
+            .accessibilityHint("Drag to paint a bend in the artwork.")
+    }
+
+    private func normalized(_ point: CGPoint) -> GradientPoint {
+        GradientPoint(x: (0...1).clamping(point.x / size.width), y: (0...1).clamping(point.y / size.height))
+    }
+
+    private func finish() {
+        guard let id = activeID else { return }
+        if editor.composition.brushStrokes.first(where: { $0.id == id })?.dabs.isEmpty == true {
+            editor.change("Paint Bend", undo: undo) { $0.brushStrokes.removeAll { $0.id == id } }
+            selected = nil
+        }
+        activeID = nil
+        lastPoint = nil
+        editor.endInteraction(undo: undo)
+    }
+}
+
+private struct ArtworkHandles: View {
+    @ObservedObject var editor: WallpaperEditor
+    let size: CGSize
+    @Environment(\.undoManager) private var undo
+
+    var body: some View {
+        let transform = editor.composition.framing
+        let mapping = transform.mapping(aspect: size.width / size.height)
+        let points = [GradientPoint(x: 0.2, y: 0.2), GradientPoint(x: 0.8, y: 0.2),
+                      GradientPoint(x: 0.8, y: 0.8), GradientPoint(x: 0.2, y: 0.8)].map { point in
+            let result = mapping.canvasPoint(point)
+            return CGPoint(x: result.x * size.width, y: result.y * size.height)
+        }
+        let center = CGPoint(x: (0.5 + transform.x) * size.width, y: (0.5 + transform.y) * size.height)
+        let top = CGPoint(x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2)
+        let rotation = CGPoint(x: center.x + (top.x - center.x) * 1.18,
+                               y: center.y + (top.y - center.y) * 1.18)
+        ZStack {
+            CanvasGuide { path in
+                path.addLines(points + [points[0]])
+                path.addLines([top, rotation])
+            }
+            CanvasHandle("Move Artwork", symbol: "arrow.up.and.down.and.arrow.left.and.right", point: center, editor: editor) { location in
+                editor.change("Move Artwork", undo: undo) {
+                    $0.framing.x = ArtworkTransform.offsetRange.clamping(location.x / size.width - 0.5)
+                    $0.framing.y = ArtworkTransform.offsetRange.clamping(location.y / size.height - 0.5)
+                }
+            }
+            CanvasHandle("Resize Artwork", symbol: "arrow.up.left.and.arrow.down.right", point: points[2], editor: editor) { location in
+                let distance = hypot(location.x - center.x, location.y - center.y)
+                editor.change("Resize Artwork", undo: undo) {
+                    $0.framing.scale = ArtworkTransform.scaleRange.clamping(distance / (0.3 * hypot(size.width, size.height)))
+                }
+            }
+            CanvasHandle("Rotate Artwork", symbol: "rotate.right", point: rotation, editor: editor) { location in
+                let angle = atan2(location.x - center.x, center.y - location.y) * 180 / .pi
+                editor.change("Rotate Artwork", undo: undo) { $0.framing.rotation = angle }
+            }
         }
     }
 }

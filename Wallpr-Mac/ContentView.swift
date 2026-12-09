@@ -9,38 +9,34 @@ struct ContentView: View {
     @StateObject private var export = WallpaperExportSession()
     @ObservedObject private var drafts = WallpaperDrafts.shared
     @State private var previewDevice: WallpaperDevice?
-    @State private var showsLibrary = false
     @State private var showsSave = false
+    @State private var showsSaved = false
     @State private var isSaving = false
     @State private var savedName = ""
     @State private var saveError: String?
+    @State private var sidebarTab = SidebarTab.generators
+    private enum SidebarTab: String, CaseIterable { case generators, history, library }
 
     var body: some View {
         NavigationSplitView {
-            List {
-                Section {
-                    generatorRow(GradientGenerator.id, symbol: "circle.lefthalf.filled")
-                    generatorRow(WallpaperGeneration.wavesID, symbol: "water.waves")
-                    generatorRow(WallpaperGeneration.contoursID, symbol: "mountain.2")
-                    generatorRow(WallpaperGeneration.auroraID, symbol: "sparkles")
-                    generatorRow(WallpaperGeneration.orbitsID, symbol: "circle.dotted")
-                    generatorRow(WallpaperGeneration.prismsID, symbol: "triangle")
-                    generatorRow(WallpaperGeneration.liquidInkID, symbol: "drop")
-                    generatorRow(WallpaperGeneration.causticsID, symbol: "sun.max")
-                    generatorRow(WallpaperGeneration.liquidMetalID, symbol: "drop.fill")
-                    generatorRow(WallpaperGeneration.dichroicFilmID, symbol: "sparkle")
-                    generatorRow(WallpaperGeneration.layeredPaperID, symbol: "square.3.layers.3d")
-                    generatorRow(WallpaperGeneration.magneticFieldsID, symbol: "lines.measurement.horizontal")
-                    generatorRow(WallpaperGeneration.glassArcsID, symbol: "circle.lefthalf.striped.horizontal")
-                    generatorRow(WallpaperGeneration.planetsID, symbol: "globe.americas")
-                    generatorRow(WallpaperGeneration.starfieldID, symbol: "sparkles")
-                    generatorRow(WallpaperGeneration.earthID, symbol: "globe.europe.africa")
-                } header: {
-                    Text("Generators")
-                        .foregroundStyle(appearance == .dark ? Color(white: 0.82) : Color(white: 0.28))
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    sidebarButton(.generators, symbol: "square.grid.2x2", label: "Generators")
+                    sidebarButton(.history, symbol: "clock.arrow.circlepath", label: "History")
+                    sidebarButton(.library, symbol: "square.stack", label: "Library")
+                }.padding(8)
+                if sidebarTab == .generators {
+                    List {
+                        Section("Generators") {
+                            ForEach(WallpaperGeneration.definitions, id: \.id) { generator in generatorRow(generator) }
+                        }
+                    }.listStyle(.sidebar)
+                } else {
+                    WallpaperSidebar(kind: sidebarTab == .history ? .history : .library) { composition in
+                        editor.change("Open Wallpaper", undo: undo) { $0 = composition }
+                    }
                 }
             }
-            .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 158, ideal: 180, max: 226)
         } detail: {
             EditorCanvas(editor: editor, previewDevice: $previewDevice)
@@ -71,14 +67,23 @@ struct ContentView: View {
             }
 
             ToolbarItem {
+                Button("History", systemImage: "clock.arrow.circlepath") {
+                    WallpaperWindowCoordinator.shared.target(editor, undo: undo)
+                    openWindow(id: "history")
+                }
+                .help("View generation history")
+            }
+
+            ToolbarItem {
                 Menu("Library", systemImage: "square.stack") {
-                    Button("Open Library…") { showsLibrary = true }
+                    Button("Open Library…") {
+                        WallpaperWindowCoordinator.shared.target(editor, undo: undo)
+                        openWindow(id: "library")
+                    }
                     Button("Save to Library…", action: requestSave)
                         .disabled(isSaving)
-                    Divider()
-                    Button("Legacy History…") { openWindow(id: "history") }
-                        .keyboardShortcut("o")
                 }
+                .help("Open or save wallpapers in your library")
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -90,9 +95,11 @@ struct ContentView: View {
                 .help("Generate a new wallpaper")
 
                 Menu {
-                    generationAction(.newColors)
+                    if editor.composition.generatorID != WallpaperGeneration.prismsID {
+                        generationAction(.newColors)
+                        generationAction(.flipColors)
+                    }
                     generationAction(.newVariation)
-                    generationAction(.flipColors)
                     Divider()
                     let canChangeGenerator = WallpaperGeneration.canChangeGenerator(from: editor.composition)
                     generationAction(.differentGenerator).disabled(!canChangeGenerator)
@@ -110,20 +117,11 @@ struct ContentView: View {
             guard !Task.isCancelled else { return }
             if editor.composition.adjustments.tone == nil {
                 editor.change("Set Tone", undo: nil) {
-                    $0.adjustments.tone = $0.adjustments.brightness < 0 ? .dark : .light
+                    $0.adjustments.tone = $0.adjustments.brightness < 0 ? .default : .light
                 }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { WallpaperExportStatus(session: export) }
-        .sheet(isPresented: $showsLibrary) {
-            WallpaperLibraryView { composition in
-                var selected = composition
-                if selected.adjustments.tone == nil {
-                    selected.adjustments.tone = selected.adjustments.brightness < 0 ? .dark : .light
-                }
-                editor.change("Open Wallpaper", undo: undo) { $0 = selected }
-            }
-        }
         .alert("Save to Library", isPresented: $showsSave) {
             TextField("Wallpaper Name", text: $savedName)
             Button("Cancel", role: .cancel) {}
@@ -131,6 +129,15 @@ struct ContentView: View {
                 .disabled(savedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: {
             Text("Save an editable copy of this wallpaper.")
+        }
+        .alert("Saved to Library", isPresented: $showsSaved) {
+            Button("Open Library") {
+                WallpaperWindowCoordinator.shared.target(editor, undo: undo)
+                openWindow(id: "library")
+            }
+            Button("Done", role: .cancel) {}
+        } message: {
+            Text("Your wallpaper is saved in Wallpr’s library on this Mac.")
         }
         .alert("Couldn’t Save Wallpaper", isPresented: Binding(
             get: { saveError != nil }, set: { if !$0 { saveError = nil } }
@@ -155,15 +162,26 @@ struct ContentView: View {
         }
     }
 
-    private func generatorRow(_ id: String, symbol: String) -> some View {
+    private func sidebarButton(_ tab: SidebarTab, symbol: String, label: String) -> some View {
+        Button { withAnimation(.easeInOut(duration: 0.18)) { sidebarTab = tab } } label: {
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .foregroundStyle(sidebarTab == tab ? Color.accentColor : Color.primary)
+                .background(sidebarTab == tab ? Color.accentColor.opacity(0.16) : .clear, in: Capsule())
+                .contentShape(Capsule())
+        }.buttonStyle(.plain).wallprGlass().help(label).accessibilityLabel(label)
+         .accessibilityAddTraits(sidebarTab == tab ? .isSelected : [])
+    }
+
+    private func generatorRow(_ generator: WallpaperGeneratorDefinition) -> some View {
+        let id = generator.id
         let selected = editor.composition.generatorID == id
         return Button {
-            guard let result = WallpaperGeneration.switching(editor.composition, to: id, seed: UInt64.random(in: .min ... .max)) else { return }
-            editor.change("Change Generator", undo: undo) { $0 = result }
+            editor.switchGenerator(to: id, undo: undo)
         } label: {
             HStack {
-                Label(WallpaperGeneration.name(for: id), systemImage: symbol)
-                if id != GradientGenerator.id && id != WallpaperGeneration.wavesID && id != WallpaperGeneration.contoursID {
+                Label(generator.name, systemImage: generator.symbol)
+                if generator.isBeta {
                     Spacer(minLength: 4)
                     Text("Beta").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                         .accessibilityLabel("Beta")
@@ -212,9 +230,21 @@ struct ContentView: View {
             defer { isSaving = false }
             do {
                 try await WallpaperLibrary.shared.save(composition, named: name)
+                NotificationCenter.default.post(name: .wallpaperLibraryChanged, object: nil)
+                showsSaved = true
             } catch {
                 saveError = error.localizedDescription
             }
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder func wallprGlass() -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
         }
     }
 }

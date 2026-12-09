@@ -10,8 +10,10 @@ final class WallpaperDrafts: ObservableObject {
     private let library: WallpaperLibrary
     private var pending: WallpaperComposition?
     private var writer: Task<Void, Never>?
+    private var historyWriter: Task<Void, Never>?
+    private var pendingHistory: [(WallpaperComposition, String)] = []
 
-    var isSaving: Bool { writer != nil }
+    var isSaving: Bool { writer != nil || historyWriter != nil }
 
     init(library: WallpaperLibrary) {
         self.library = library
@@ -41,7 +43,25 @@ final class WallpaperDrafts: ObservableObject {
         }
     }
 
+    func recordGeneration(_ composition: WallpaperComposition, action: String) {
+        pendingHistory.append((composition, action))
+        guard historyWriter == nil else { return }
+        historyWriter = Task {
+            while !pendingHistory.isEmpty {
+                let (snapshot, action) = pendingHistory.removeFirst()
+                do {
+                    try await library.recordGeneration(snapshot, action: action)
+                    NotificationCenter.default.post(name: .wallpaperHistoryChanged, object: nil)
+                } catch {
+                    errorMessage = "Wallpr couldn’t save generation history. \(error.localizedDescription)"
+                }
+            }
+            historyWriter = nil
+        }
+    }
+
     func flush() async {
         await writer?.value
+        await historyWriter?.value
     }
 }

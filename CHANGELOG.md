@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0](docs/releases/v1.3.0.md) — Draft
+
+- Add persistent generation history and sidebar History and Library tabs with search and filtering.
+- Add editable Bend Brush strokes, object layers for supported generators, and separate Appearance and Shape & Edit inspectors.
+- Refine Aurora and Prism rendering; Prism offers Waves and Hypernova. Remove Orbits and the experimental Crystals and Blobs styles.
+- Preserve the selected palette with Default tone, soften Light and Dark, and use Metal-backed blur when available.
+- Add library file reveal and backup, and refresh the generator catalog and documentation.
+
 ## [1.2.0](docs/releases/v1.2.0.md) — Draft
 
 - Use a 6144 × 6144 square reference canvas and show Gradient shape controls only for Gradient. Existing designs can render and crop differently.

@@ -32,7 +32,10 @@ final class WallpaperEditor: ObservableObject {
             }
             guard !hasEdited else { return }
             if let saved { composition = saved }
-            else { drafts.save(composition) }
+            else {
+                drafts.save(composition)
+                drafts.recordGeneration(composition, action: "New Wallpaper")
+            }
         } catch {
             if Task.isCancelled {
                 restoredDraft = false
@@ -46,7 +49,15 @@ final class WallpaperEditor: ObservableObject {
                   seed: UInt64 = UInt64.random(in: .min ... .max)) {
         guard let next = WallpaperGeneration.result(of: action, from: composition, seed: seed) else { return }
         endInteraction(undo: undo)
+        guard next != composition else { return }
         change(action.title, undo: undo) { $0 = next }
+        drafts?.recordGeneration(next, action: action.title)
+    }
+
+    func switchGenerator(to id: String, undo: UndoManager?, seed: UInt64 = UInt64.random(in: .min ... .max)) {
+        guard let next = WallpaperGeneration.switching(composition, to: id, seed: seed), next != composition else { return }
+        change("Change Generator", undo: undo) { $0 = next }
+        drafts?.recordGeneration(next, action: "Change Generator")
     }
 
     func change(_ action: String, undo: UndoManager?, _ edit: (inout WallpaperComposition) -> Void) {
