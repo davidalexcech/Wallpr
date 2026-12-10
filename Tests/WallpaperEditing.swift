@@ -14,6 +14,7 @@ enum WallpaperEditing {
         try await checkBrushAndTone(composition)
         try checkAurora(composition)
         try checkPrism(composition)
+        try await checkSpaceAndFilm(composition)
         try await checkObjects(composition)
         try await checkNewGeneratorFeatures(composition)
         print("Passed stop and palette editing, framing, adjustments, grouped undo, and library round trip")
@@ -23,6 +24,10 @@ enum WallpaperEditing {
         let definitions = WallpaperGeneration.definitions
         let ids = definitions.map(\.id)
         try check(Set(ids).count == ids.count, "Generator identifiers must be unique")
+        for id in [WallpaperGeneration.glassArcsID, WallpaperGeneration.dichroicFilmID,
+                   WallpaperGeneration.planetsID, WallpaperGeneration.starfieldID, WallpaperGeneration.earthID] {
+            try check(WallpaperGeneration.definition(for: id)?.isBeta == false, "\(id) has completed Beta review")
+        }
         try check(ids == WallpaperGeneration.generators.map(\.id), "Every catalog entry supports generation")
         for definition in definitions {
             try check(!definition.name.isEmpty && !definition.symbol.isEmpty, "Generator presentation is complete")
@@ -550,20 +555,20 @@ enum WallpaperEditing {
         let restoredOldLayer = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: legacyEncoded))
         try check(restoredOldLayer.contourStyle == .legacyLayered, "Previously saved layered contours open as legacy")
 
-        let futureArchive = Data(#"{"version":17}"#.utf8)
+        let futureArchive = Data(#"{"version":18}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.save(composition, named: "Future")
             throw Failure(description: "An unsupported library version was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
         do {
             _ = try await library.duplicate(original.id)
             throw Failure(description: "An unsupported library version was duplicated")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
         do {
             _ = try await library.delete(UUID())
             throw Failure(description: "An unsupported library version was modified")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected save leaves the library file intact")
     }
 
@@ -594,12 +599,12 @@ enum WallpaperEditing {
 
         await reopenedDrafts.flush()
         let file = directory.appending(path: "active-wallpaper.json")
-        let futureArchive = Data(#"{"version":17}"#.utf8)
+        let futureArchive = Data(#"{"version":18}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.saveActive(edited)
             throw Failure(description: "An unsupported active wallpaper was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
         try check(Data(contentsOf: file) == futureArchive, "A new draft leaves an unsupported saved draft intact")
     }
 
@@ -626,12 +631,12 @@ enum WallpaperEditing {
                   "History identifies each generation action")
         try check(Set(history.map(\.id)).count == history.count, "History entries have unique identities")
         let file = directory.appending(path: "generation-history.json")
-        let futureArchive = Data(#"{"version":17}"#.utf8)
+        let futureArchive = Data(#"{"version":18}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.recordGeneration(composition, action: "New Wallpaper")
             throw Failure(description: "An unsupported history was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected generation leaves newer history intact")
     }
 
@@ -745,7 +750,7 @@ enum WallpaperEditing {
             try check(restored.first?.composition == edited, "Object position and visibility survive reopening")
         }
         let archive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appending(path: "wallpaper-library.json"))) as? [String: Any])
-        try check(archive["version"] as? Int == 14, "Object layers use a protected archive version")
+        try check(archive["version"] as? Int == 17, "Planet models use a protected archive version")
     }
 
     private static func checkNewGeneratorFeatures(_ composition: WallpaperComposition) async throws {
@@ -808,6 +813,68 @@ enum WallpaperEditing {
         let palettes = GradientPalette.starter
         try check(Set(palettes.map(\.id)).count == palettes.count && palettes.contains { $0.name == "Rainbow" && $0.colors.count >= 7 },
                   "Palette catalog has unique identifiers and a multi-color rainbow")
+    }
+
+    private static func checkSpaceAndFilm(_ composition: WallpaperComposition) async throws {
+        func render(_ design: WallpaperComposition) throws -> Data {
+            let image = try GradientRenderer.image(for: design.gradient, width: 128, height: 128,
+                adjustments: design.adjustments, generatorID: design.generatorID, objects: design.objects)
+            return try require(image.dataProvider?.data) as Data
+        }
+        for id in [WallpaperGeneration.dichroicFilmID, WallpaperGeneration.planetsID,
+                   WallpaperGeneration.starfieldID, WallpaperGeneration.earthID] {
+            var design = try require(WallpaperGeneration.switching(composition, to: id, seed: 500))
+            design.adjustments = WallpaperAdjustments(complexity: 40, tone: .default)
+            let original = try render(design)
+            design.gradient.flipColors()
+            try check(try render(design) == original && !WallpaperGeneration.usesEditablePalette(id),
+                      "\(id) ignores editable palette colors")
+            design.adjustments.complexity = WallpaperGeneration.isSpace(id) ? 200 : 100
+            try check(design.isValid && (try render(design)) != original, "\(id) responds to detail")
+        }
+        var earth = try require(WallpaperGeneration.switching(composition, to: WallpaperGeneration.earthID, seed: 10))
+        earth.adjustments = WallpaperAdjustments(tone: .default)
+        earth.objects?[0].surfaceRotation = 0
+        let first = try render(earth)
+        earth.objects?[0].surfaceRotation = 90
+        try check(try render(earth) != first, "Earth texture rotates with its surface")
+
+        var planets = try require(WallpaperGeneration.switching(composition, to: WallpaperGeneration.planetsID, seed: 501))
+        planets.adjustments = WallpaperAdjustments(tone: .default)
+        planets.objects = [WallpaperObject(kind: .planet, center: GradientPoint(x: 0.5, y: 0.5), radius: 0.3)]
+        planets.objects?[0].surfaceRotation = 0
+        var appearances = Set<Data>()
+        for model in PlanetModel.allCases {
+            planets.objects?[0].planetModel = model
+            appearances.insert(try render(planets))
+        }
+        try check(appearances.count == 8, "All eight selectable planet models render differently")
+        let before = planets.objects![0].center
+        planets.setSymmetry(80)
+        try check(planets.objects![0].center != before, "Symmetry moves planets")
+        planets.adjustments.complexity = 200
+        let switched = try require(WallpaperGeneration.switching(planets, to: GradientGenerator.id, seed: 9))
+        try check(switched.isValid && switched.adjustments.complexity == 100,
+                  "Switching from extended space detail clamps unsupported values")
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = WallpaperLibrary(directory: directory)
+        try await library.saveActive(planets)
+        let archive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appending(path: "active-wallpaper.json"))) as? [String: Any])
+        let restoredPlanet = try await library.active()
+        try check(archive["version"] as? Int == 17 && restoredPlanet == planets,
+                  "Planet model, rotation, and extended detail survive reopening")
+
+        var glass = try require(WallpaperGeneration.switching(composition, to: WallpaperGeneration.glassArcsID, seed: 8))
+        glass.adjustments = WallpaperAdjustments(complexity: 100, tone: .default)
+        let arc = try require(glass.objects?.first)
+        glass.objects = [arc]
+        let one = try render(glass)
+        var duplicate = arc
+        duplicate.id = UUID()
+        glass.objects?.append(duplicate)
+        try check(try render(glass) == one, "Overlapping identical glass arcs do not compound their colors")
     }
 
     private static func checkPrism(_ composition: WallpaperComposition) throws {

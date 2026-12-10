@@ -79,7 +79,8 @@ enum GradientRenderer {
         let resolvedObjects: [WallpaperObject]?
         if let objects {
             resolvedObjects = objects
-        } else if generatorID == WallpaperGeneration.glassArcsID || generatorID == WallpaperGeneration.layeredPaperID {
+        } else if [WallpaperGeneration.glassArcsID, WallpaperGeneration.layeredPaperID,
+                   WallpaperGeneration.planetsID, WallpaperGeneration.earthID].contains(generatorID) {
             resolvedObjects = WallpaperObject.generated(for: generatorID, seed: wallpaper.seed, symmetry: adjustments.symmetry)
         } else {
             resolvedObjects = nil
@@ -193,6 +194,18 @@ enum GradientRenderer {
                     let background = generatorID == WallpaperGeneration.auroraID ? ramp[ramp.count / 2] : base
                     let shaded = background * (1 - shadow)
                     var color = shaded + (SIMD3(repeating: 1) - shaded) * min(1, highlight + spaceLight)
+                    if let intrinsic = sample.color {
+                        let source = GradientColor(red: intrinsic.x, green: intrinsic.y, blue: intrinsic.z)
+                        let brightness: Double
+                        switch adjustments.tone {
+                        case .light: brightness = 12
+                        case .dark: brightness = -15
+                        case .default: brightness = 0
+                        case nil: brightness = adjustments.brightness
+                        }
+                        color = brightness == 0 && adjustments.saturation == 0 ? intrinsic :
+                            adjusted(source, brightness: brightness, saturation: adjustments.saturation)
+                    }
                     if sample.auroraGlow > 0 {
                         let source = auroraRamp[index] + (auroraRamp[min(index + 1, auroraRamp.count - 1)] - auroraRamp[index]) * fraction
                         let luma = source.x * 0.2126 + source.y * 0.7152 + source.z * 0.0722

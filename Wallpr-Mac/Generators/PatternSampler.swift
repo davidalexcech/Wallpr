@@ -53,6 +53,8 @@ struct PatternSample {
     var shadow: Double = 0
     var spaceLight: Double = 0
     var auroraGlow: Double = 0
+    // Some effects have intrinsic colors rather than an editable palette.
+    var color: SIMD3<Double>? = nil
 }
 
 typealias PatternSampler = (PatternInput, PatternContext) -> PatternSample

@@ -1,0 +1,12 @@
+Planet surface and atmosphere maps
+
+Solar System Scope / INOVE, Solar Textures:
+https://www.solarsystemscope.com/textures/
+
+Mercury, Venus atmosphere, Mars, Jupiter, Saturn, Uranus and Neptune
+maps are used under the Creative Commons Attribution 4.0 International
+license: https://creativecommons.org/licenses/by/4.0/
+
+The original 2K JPEG maps are rendered on virtual spheres with lighting,
+rotation and cropping. The source describes its maps as based on NASA
+imagery and elevation data, with some unmapped areas filled by the creator.

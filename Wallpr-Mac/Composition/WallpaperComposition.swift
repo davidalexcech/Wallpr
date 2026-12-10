@@ -122,7 +122,7 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         brushStrokes.allSatisfy(\.isValid) && Set(brushStrokes.map(\.id)).count == brushStrokes.count &&
         (objects == nil || (objects!.count <= 24 && objects!.allSatisfy(\.isValid) &&
          Set(objects!.map(\.id)).count == objects!.count)) && WallpaperAdjustment.allCases.allSatisfy {
-            $0.range.contains(adjustments[$0])
+            ($0 == .complexity && WallpaperGeneration.isSpace(generatorID) ? 0...200 : $0.range).contains(adjustments[$0])
         } && (shapeSelection.shape == nil || shapeSelection.shape == gradient.geometry.shape)
     }
 
@@ -137,6 +137,11 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
                     let after = Self.glassCenter(index: object.variant, seed: gradient.seed, symmetry: value)
                     objects?[index].center.x = (-2...3).clamping(object.center.x + after.x - before.x)
                     objects?[index].center.y = (-2...3).clamping(object.center.y + after.y - before.y)
+                } else if object.kind == .planet && object.planetModel != nil {
+                    let before = Self.planetCenter(index: index, seed: gradient.seed, symmetry: adjustments.symmetry)
+                    let after = Self.planetCenter(index: index, seed: gradient.seed, symmetry: value)
+                    objects?[index].center.x = (-2...3).clamping(object.center.x + after.x - before.x)
+                    objects?[index].center.y = (-2...3).clamping(object.center.y + after.y - before.y)
                 } else if object.kind == .magneticPole {
                     let sign = object.variant % 2 == 0 ? 1.0 : -1.0
                     objects?[index].center.y = (-2...3).clamping(object.center.y - sign * delta * 0.18 * sin(phase))
@@ -149,9 +154,17 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
     static func glassCenter(index: Int, seed: UInt64, symmetry: Double) -> GradientPoint {
         let i = Double(index), spread = 1 - symmetry / 100
         let phase = Double(seed % 10_000) / 10_000 * 2 * Double.pi
-        let x = (i - 4.5) * 0.105 + spread * 0.23 * sin(phase * 1.3 + i * 2.4)
-        let y = (i - 4.5) * 0.035 + spread * 0.20 * cos(phase * 0.8 + i * 1.7)
+        let x = (i - 7.5) * 0.09 + spread * 0.23 * sin(phase * 1.3 + i * 2.4)
+        let y = (i - 7.5) * 0.055 + spread * 0.20 * cos(phase * 0.8 + i * 1.7)
         return GradientPoint(x: 0.5 + x / WallpaperCanvas.aspect, y: 0.5 + y)
+    }
+
+    static func planetCenter(index: Int, seed: UInt64, symmetry: Double) -> GradientPoint {
+        let phase = Double(seed % 10_000) / 10_000 * 2 * Double.pi
+        let offset = index == 0 ? 0.0 : (index % 2 == 1 ? -1.0 : 1.0)
+        let spread = 1 - symmetry / 100
+        return GradientPoint(x: 0.5 + offset * 0.28 + spread * 0.08 * sin(phase + Double(index) * 2),
+                             y: 0.5 + spread * 0.22 * sin(phase * 0.7 + Double(index) * 2.3))
     }
 
     mutating func setPrismStyle(_ style: PrismStyle) {
@@ -199,6 +212,11 @@ enum WallpaperObjectKind: String, Codable, Sendable {
     }
 }
 
+enum PlanetModel: String, CaseIterable, Codable, Sendable {
+    case mercury, venus, earth, mars, jupiter, saturn, uranus, neptune
+    var title: String { rawValue.capitalized }
+}
+
 struct WallpaperObject: Identifiable, Codable, Equatable, Sendable {
     var id = UUID()
     var kind: WallpaperObjectKind
@@ -207,10 +225,14 @@ struct WallpaperObject: Identifiable, Codable, Equatable, Sendable {
     var rotation = 0.0
     var variant = 0
     var isVisible = true
+    // Optional fields keep pre-1.4 objects decodable without changing their identities.
+    var planetModel: PlanetModel? = nil
+    var surfaceRotation: Double? = nil
 
     var isValid: Bool {
         (-2...3).contains(center.x) && (-2...3).contains(center.y) &&
-        (0.02...1).contains(radius) && (-180...180).contains(rotation) && (0...23).contains(variant)
+        (0.02...1).contains(radius) && (-180...180).contains(rotation) && (0...23).contains(variant) &&
+        (surfaceRotation == nil || (-180...180).contains(surfaceRotation!))
     }
 
     static func generated(for generator: String, seed: UInt64, symmetry: Double) -> [WallpaperObject]? {
@@ -236,12 +258,13 @@ struct WallpaperObject: Identifiable, Codable, Equatable, Sendable {
             }
         }
         if generator == WallpaperGeneration.glassArcsID {
-            return (0..<10).map { index in
+            return (0..<16).map { index in
                 let i = Double(index)
                 let center = WallpaperComposition.glassCenter(index: index, seed: seed, symmetry: symmetry)
                 var item = WallpaperObject(kind: .glassArc, center: center,
-                                           radius: 0.22 + i * 0.035, variant: index)
+                                           radius: 0.20 + i * 0.042, variant: index)
                 item.id = stableID(seed: seed, namespace: 1, index: index)
+                item.rotation = 35 * sin(phase + i * 1.9)
                 return item
             }
         }
@@ -254,23 +277,20 @@ struct WallpaperObject: Identifiable, Codable, Equatable, Sendable {
             }
         }
         if generator == WallpaperGeneration.planetsID {
-            var items = [WallpaperObject(kind: .planet,
-                center: GradientPoint(x: 0.5 + 0.12 * sin(phase) / WallpaperCanvas.aspect, y: 0.5 + 0.05 * cos(phase)), radius: 0.25)]
-            items[0].id = stableID(seed: seed, namespace: 2, index: 0)
-            for index in 1..<(1 + Int(seed % 3)) {
-                let i = Double(index)
-                let x = -0.46 + 0.26 * (i - 1) + 0.08 * sin(phase + i)
-                let y = -0.25 + 0.43 * (i - 1)
-                var item = WallpaperObject(kind: .planet, center: GradientPoint(x: 0.5 + x / WallpaperCanvas.aspect, y: 0.5 + y),
-                                           radius: 0.075 + 0.015 * i, variant: index)
+            let count = 1 + Int(seed % 3)
+            return (0..<count).map { index in
+                var item = WallpaperObject(kind: .planet, center: WallpaperComposition.planetCenter(index: index, seed: seed, symmetry: symmetry),
+                                           radius: index == 1 || count == 1 ? 0.22 : 0.14, variant: index)
                 item.id = stableID(seed: seed, namespace: 2, index: index)
-                items.append(item)
+                item.planetModel = PlanetModel.allCases[Int((seed &+ (UInt64(index) &* 3)) % UInt64(PlanetModel.allCases.count))]
+                item.surfaceRotation = Double((seed >> (index * 8)) % 360) - 180
+                return item
             }
-            return items
         }
         if generator == WallpaperGeneration.earthID {
             var item = WallpaperObject(kind: .earth, center: GradientPoint(x: 0.5, y: 0.5), radius: 0.32)
             item.id = stableID(seed: seed, namespace: 3, index: 0)
+            item.surfaceRotation = Double(seed % 10_000) / 10_000 * 360 - 180
             return [item]
         }
         return nil

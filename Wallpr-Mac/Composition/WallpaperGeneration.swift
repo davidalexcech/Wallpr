@@ -48,6 +48,12 @@ enum WallpaperGeneration {
     static let planetsID = "planets-and-stars"
     static let starfieldID = "starfield"
     static let earthID = "earth-from-orbit"
+
+    static func isSpace(_ id: String) -> Bool { [planetsID, starfieldID, earthID].contains(id) }
+
+    static func usesEditablePalette(_ id: String) -> Bool {
+        ![prismsID, dichroicFilmID, planetsID, starfieldID, earthID].contains(id)
+    }
     static let definitions: [WallpaperGeneratorDefinition] = [
         .init(id: GradientGenerator.id, name: "Gradient", symbol: "circle.lefthalf.filled", isBeta: false,
               minimumArchiveVersion: 1, sample: nil),
@@ -65,7 +71,7 @@ enum WallpaperGeneration {
               minimumArchiveVersion: 6, sample: CausticsPattern.sample),
         .init(id: liquidMetalID, name: "Liquid Metal", symbol: "drop.fill", isBeta: false,
               minimumArchiveVersion: 7, sample: LiquidMetalPattern.sample),
-        .init(id: dichroicFilmID, name: "Dichroic Film", symbol: "sparkle", isBeta: true,
+        .init(id: dichroicFilmID, name: "Dichroic Film", symbol: "sparkle", isBeta: false,
               minimumArchiveVersion: 7, sample: DichroicFilmPattern.sample),
         .init(id: layeredPaperID, name: "Layered Paper", symbol: "square.3.layers.3d", isBeta: false,
               minimumArchiveVersion: 8, sample: LayeredPaperPattern.sample),
@@ -73,11 +79,11 @@ enum WallpaperGeneration {
               minimumArchiveVersion: 8, sample: MagneticFieldsPattern.sample),
         .init(id: glassArcsID, name: "Glass Arcs", symbol: "circle.lefthalf.striped.horizontal", isBeta: false,
               minimumArchiveVersion: 9, sample: GlassArcsPattern.sample),
-        .init(id: planetsID, name: "Planets & Stars", symbol: "globe.americas", isBeta: true,
+        .init(id: planetsID, name: "Planets & Stars", symbol: "globe.americas", isBeta: false,
               minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: true, isEarth: false) }),
-        .init(id: starfieldID, name: "Starfield", symbol: "sparkles", isBeta: true,
+        .init(id: starfieldID, name: "Starfield", symbol: "sparkles", isBeta: false,
               minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: false, isEarth: false) }),
-        .init(id: earthID, name: "Earth from Orbit", symbol: "globe.europe.africa", isBeta: true,
+        .init(id: earthID, name: "Earth from Orbit", symbol: "globe.europe.africa", isBeta: false,
               minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: false, isEarth: true) }),
     ]
 
@@ -105,6 +111,7 @@ enum WallpaperGeneration {
               generator.accepts(composition.gradient.stops.map(\.color)) else { return nil }
         var result = composition
         result.generatorID = id
+        if !isSpace(id) { result.adjustments.complexity = min(result.adjustments.complexity, 100) }
         result.shapeSelection = .random
         result.gradient = generator.generate(seed, composition.gradient.stops)
         result.objects = WallpaperObject.generated(for: id, seed: seed, symmetry: result.adjustments.symmetry)
@@ -151,6 +158,7 @@ enum WallpaperGeneration {
                                           generatorID: target.id, exportSize: composition.exportSize,
                                           exportFormat: composition.exportFormat)
         }
+        if !isSpace(result.generatorID) { result.adjustments.complexity = min(result.adjustments.complexity, 100) }
         if case .newWallpaper = action {
             result.prismStyle = composition.prismStyle
             result.magneticStyle = composition.magneticStyle

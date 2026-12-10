@@ -4,7 +4,8 @@ This plan tracks outstanding work. Current behavior and code locations are docum
 
 ## Next up
 
-- [ ] Review the Beta generators in the live app across seeds, Mac/phone/tablet crops, Look endpoints, export sizes, and both appearances. Measure preview and full-size export performance, and compare with the [prototype reference](../checklists/PYTHON-MIGRATION.md) where useful.
+- [x] Complete user visual review of Glass Arcs, Dichroic Film, Planets & Stars, Starfield, and Earth from Orbit; remove their Beta labels.
+- [ ] Begin the 2.0 GPU renderer work: benchmark representative previews and exports, prototype one stable generator, and verify image parity and CPU fallback before expanding coverage.
 - [ ] Review the revised Liquid Ink, Hypernova spectrum, and Light Caustics styles across seeds, Look endpoints, crops, export sizes, and both appearances; measure preview and export performance.
 - [ ] Review Liquid Metal, editable paper sheets, multi-pole Magnetic Fields and their styles, Glass Arcs, and palette previews across seeds, Look endpoints, crops, both appearances, and keyboard navigation. Measure preview and export performance.
 - [ ] Review the revised square canvas, Gradient transitions, three Waves styles, and all Contours styles in the live app across seeds, sizes, and Look endpoints. Refine terrain shading, fine-line legibility, and sharp-to-blurred transitions based on that review.
@@ -18,7 +19,7 @@ This plan tracks outstanding work. Current behavior and code locations are docum
 - [x] Separate built-in pattern samplers and centralize generator metadata in the catalog; document the internal extension boundary.
 
 - [ ] Design versioned, undoable object data and canvas controls for the remaining generator elements. Preserve existing archives and test save, restore, editing, and export.
-- [ ] Improve the space styles against the prototype: recognizable Earth geography with properly licensed assets or a suitable procedural alternative, planet creation-complexity rules, rings and occlusion, and starfield detail. The current styles are initial interpretations; Earth does not use a geographic texture.
+- [ ] After the GPU port, continue improving space styles, planet creation-complexity behavior, rings, occlusion, and surface fidelity.
 - [ ] Assess prototype fidelity for the remaining styles and decide which differences merit implementation. The current generators share a gradient payload rather than the prototype's independent layers.
 
 ## Performance and navigation

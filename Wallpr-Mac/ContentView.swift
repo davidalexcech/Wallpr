@@ -95,15 +95,17 @@ struct ContentView: View {
                 .help("Generate a new wallpaper")
 
                 Menu {
-                    if editor.composition.generatorID != WallpaperGeneration.prismsID {
+                    if WallpaperGeneration.usesEditablePalette(editor.composition.generatorID) {
                         generationAction(.newColors)
                         generationAction(.flipColors)
                     }
                     generationAction(.newVariation)
-                    Divider()
-                    let canChangeGenerator = WallpaperGeneration.canChangeGenerator(from: editor.composition)
-                    generationAction(.differentGenerator).disabled(!canChangeGenerator)
-                    if !canChangeGenerator { Text("Requires another generator") }
+                    if WallpaperGeneration.usesEditablePalette(editor.composition.generatorID) {
+                        Divider()
+                        let canChangeGenerator = WallpaperGeneration.canChangeGenerator(from: editor.composition)
+                        generationAction(.differentGenerator).disabled(!canChangeGenerator)
+                        if !canChangeGenerator { Text("Requires another generator") }
+                    }
                 } label: {
                     Label("More Wallpaper Actions", systemImage: "chevron.down")
                 }

@@ -8,11 +8,11 @@
   · <a href="https://github.com/davidalexcech/Wallpr/actions">Builds</a>
 </p>
 
-Wallpr is a native wallpaper studio for Apple silicon Macs. Choose a generator, adjust the artwork on the canvas, and export an image for your display. The generator sidebar marks experimental styles with a Beta label.
+Wallpr is a native wallpaper studio for Apple silicon Macs. Choose a generator, adjust the artwork on the canvas, and export an image for your display. The generator sidebar marks experimental styles with a Beta label. Dichroic Film and the space generators use their own colors rather than the editable palette. The Earth and planet textures include attribution and license information: [Earth](Wallpr-Mac/Resources/EARTH-ATTRIBUTION.txt) · [Planets](Wallpr-Mac/Resources/PLANET-ATTRIBUTION.txt).
 
 ## Wallpaper studio
 
-The latest published release is [Wallpr 1.2.0](docs/releases/v1.2.0.md). The current source is prepared for the [1.4 draft](docs/releases/v1.4.md).
+The latest published release is [Wallpr 1.4](docs/releases/v1.4.md). The current source is prepared for the [1.5 draft](docs/releases/v1.5.md).
 
 1. Choose a generator in the sidebar and use **New Wallpaper** (⌘R). The Appearance inspector contains generator styles, colors where applicable, and Look adjustments. Prisms has Waves and Hypernova styles and uses its own spectrum.
 2. Use **Shape & Edit** to adjust gradient geometry, paint editable Bend strokes, or select object layers. Aurora curtains, Glass Arcs, Magnetic Fields poles, planets, and Earth support individual object editing; other effects use whole-artwork transforms.

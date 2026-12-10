@@ -13,7 +13,7 @@ Use the [Wallpr implementation plan](../docs/IMPLEMENTATION-PLAN.md) for upcomin
 | Editing | Whole-composition transforms work for all styles. Glass Arcs, Planets & Stars, Earth from Orbit, Layered Paper and Magnetic Fields support object edits. New Pattern, Shuffle Sliders, Shuffle Palette, New Variation, and Surprise Me honor their own lock and automatic selection rules. |
 | Output | PNG (lossless, sRGB), JPEG (quality 95, 4:4:4, progressive, sRGB profile when available), WebP (optional Pillow encoder, lossless). Dimensions are 6144×6144, 2732×2732, and 1206×2622. Exports use a temporary file and atomic replacement. |
 | Native integration | Tkinter uses native file pickers and macOS shortcuts. The optional blur backend invokes Swift compilation in the background, loads a Metal library via ctypes and falls back to Pillow on failure. |
-| Assets and distribution | The JPEG Earth texture uses NASA Blue Marble through basemap-data and carries a required MIT notice for the distributed asset. The ZIP also contains a style preview PNG. The archive has no application license file. Confirm publishing rights before reusing those assets or distributing legacy source. The native preview uses neither raster asset. |
+| Assets and distribution | The JPEG Earth texture uses NASA Blue Marble through basemap-data and carries a required MIT notice for the distributed asset. The ZIP also contains a style preview PNG. The archive has no application license file. The native app includes the Blue Marble texture and its attribution and MIT notice; the style preview and legacy source are not included. Review NASA media guidelines before promotional use. |
 
 Original archive SHA-256 — `244fae2c5d8047303352d48269bb2f497ffa74abb0c066e6ae3b10f6d49a23ed`.
 

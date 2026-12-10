@@ -251,7 +251,7 @@ struct EditorCanvas: View {
                     }
                 }.padding(16)
                 }
-                if editor.composition.generatorID != WallpaperGeneration.prismsID {
+                if WallpaperGeneration.usesEditablePalette(editor.composition.generatorID) {
                     Text("Colors").font(.headline).padding(.horizontal, 16).padding(.top, showsAppearancePicker ? 0 : 16)
                     GradientColors(editor: editor, previewPalette: $previewPalette)
                     Divider()
@@ -313,7 +313,7 @@ struct EditorCanvas: View {
                             showsArtworkEdit = false
                             selectedObject = object.id
                         } label: {
-                            Label("\(object.kind.title) \(index + 1)", systemImage: object.kind == .glassArc ? "circle" : (object.kind == .paperLayer ? "square.stack" : (object.kind == .aurora ? "sparkles" : (object.kind == .magneticPole ? "magnet" : "globe"))))
+                            Label("\(object.planetModel?.title ?? object.kind.title) \(index + 1)", systemImage: object.kind == .glassArc ? "circle" : (object.kind == .paperLayer ? "square.stack" : (object.kind == .aurora ? "sparkles" : (object.kind == .magneticPole ? "magnet" : "globe"))))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 5)
                                 .contentShape(Rectangle())
@@ -324,6 +324,43 @@ struct EditorCanvas: View {
                     .padding(.horizontal, 8)
                     .background(selectedObject == object.id ? Color.accentColor.opacity(0.20) : .clear,
                                 in: RoundedRectangle(cornerRadius: 5))
+                }
+                if let id = selectedObject,
+                   let object = objects.first(where: { $0.id == id }),
+                   object.kind == .planet || object.kind == .earth {
+                    if object.kind == .planet {
+                        Picker("Planet", selection: Binding<PlanetModel>(
+                            get: {
+                                guard let planet = editor.composition.objects?.first(where: { $0.id == id }) else { return .jupiter }
+                                return planet.planetModel ?? (planet.variant == 0 ? .jupiter : .mars)
+                            },
+                            set: { model in
+                                editor.change("Change Planet", undo: undo) {
+                                    if let index = $0.objects?.firstIndex(where: { $0.id == id }) { $0.objects?[index].planetModel = model }
+                                }
+                            }
+                        )) {
+                            ForEach(PlanetModel.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                    }
+                    HStack {
+                        Text("Surface Rotation")
+                        Slider(value: Binding(
+                            get: {
+                                let previous = Double(editor.composition.gradient.seed % 10_000) / 10_000 * 360
+                                let wrapped = previous > 180 ? previous - 360 : previous
+                                return editor.composition.objects?.first(where: { $0.id == id })?.surfaceRotation ?? wrapped
+                            },
+                            set: { rotation in
+                                editor.change("Rotate Planet Surface", undo: undo) {
+                                    if let index = $0.objects?.firstIndex(where: { $0.id == id }) { $0.objects?[index].surfaceRotation = rotation }
+                                }
+                            }
+                        ), in: -180...180) { Text("Surface Rotation") } onEditingChanged: { editing in
+                            if editing { editor.beginInteraction("Rotate Planet Surface") }
+                            else { editor.endInteraction(undo: undo) }
+                        }
+                    }
                 }
                 HStack {
                     Button("Move Up", systemImage: "chevron.up") { moveObject(1) }
@@ -377,9 +414,11 @@ struct EditorCanvas: View {
         }
         let offset = Double(objects.count - 2)
         let center = kind == .magneticPole ? GradientPoint(x: 0.5 + 0.22 * cos(offset * 2.4), y: 0.5 + 0.22 * sin(offset * 2.4)) : GradientPoint(x: 0.5, y: 0.5)
-        let object = WallpaperObject(kind: kind, center: center,
+        var object = WallpaperObject(kind: kind, center: center,
                                      radius: kind == .glassArc ? 0.28 : (kind == .paperLayer ? 0.32 : (kind == .aurora ? 0.35 : (kind == .magneticPole ? 0.1 : 0.15))),
                                      variant: kind == .planet ? 1 : (kind == .paperLayer ? objects.count % 24 : (kind == .magneticPole ? objects.count % 2 : 0)))
+        if kind == .planet { object.planetModel = .jupiter; object.surfaceRotation = 0 }
+        if kind == .earth { object.surfaceRotation = 0 }
         editor.change("Add Object", undo: undo) { $0.objects?.append(object) }
         selectedObject = object.id
         showsBrush = false
@@ -456,9 +495,9 @@ private struct ObjectHandles: View {
         if let object = editor.composition.objects?.first(where: { $0.id == id }), object.isVisible {
             let mapping = editor.composition.framing.mapping(aspect: size.width / size.height)
             let angle = object.rotation * .pi / 180
-            let xFactor = object.kind == .glassArc ? 1 / (1 + Double(object.variant) * 0.12) :
-                (object.kind == .planet && object.variant == 0 ? 1.65 : 1)
-            let yFactor = object.kind == .glassArc ? 1 / 1.5 : 1.0
+            let xFactor = object.kind == .glassArc ? 1 / (0.9 + Double(object.variant % 3) * 0.17) :
+                (object.kind == .planet && object.planetModel == .saturn ? 1.8 : 1)
+            let yFactor = object.kind == .glassArc ? 1 / (1.0 + Double(object.variant % 4) * 0.13) : 1.0
             let halfWidth = object.radius * xFactor
             let halfHeight = object.radius * yFactor
             let corners = [(-halfWidth, -halfHeight), (halfWidth, -halfHeight),

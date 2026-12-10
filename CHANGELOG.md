@@ -1,6 +1,12 @@
 # Changelog
 
-## [1.4](docs/releases/v1.4.md) — Draft
+## [1.5](docs/releases/v1.5.md) — Draft
+
+- Use non-additive overlapping Glass Arcs with more and varied editable shapes.
+- Give Dichroic Film and the space generators intrinsic colors. Add a Milky Way background, eight selectable planet models, editable surface rotation, expanded space complexity, and attributed Earth and planet texture maps.
+- Remove the Beta labels from Dichroic Film and the space generators following visual review. Protect new planet settings with archive version 17; earlier saved objects remain readable.
+
+## [1.4](docs/releases/v1.4.md) — Released
 
 - Refine Liquid Ink, Light Caustics, Liquid Metal, Layered Paper, Magnetic Fields, Glass Arcs, and Hypernova; expand editable layers and generator styles.
 - Expand the palette browser and improve history and library filtering, thumbnail reuse, and synchronization.

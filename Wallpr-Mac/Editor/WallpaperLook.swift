@@ -83,7 +83,7 @@ struct WallpaperLook: View {
                 }
             }
 
-            Slider(value: value, in: adjustment.range, step: 1) {
+            Slider(value: value, in: adjustment == .complexity && WallpaperGeneration.isSpace(editor.composition.generatorID) ? 0...200 : adjustment.range, step: 1) {
                 Text(label)
             } onEditingChanged: { editing in
                 if editing {
