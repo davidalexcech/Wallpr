@@ -25,13 +25,13 @@ jobs:
       - name: Show toolchain
         run: xcodebuild -version
 
-      - name: Compare Swift import with the Python baseline
+      - name: Verify legacy history compatibility
         run: bash scripts/test-history.sh
 
-      - name: Verify seeded gradient generation and rendering
+      - name: Verify rendering, editing, library, and export
         run: bash scripts/test-gradient.sh
 
-      - name: Build signed Apple silicon app
+      - name: Build ad hoc signed Apple silicon app
         run: |
           xcodebuild -project Wallpr-Mac.xcodeproj -scheme Wallpr \
             -configuration Release -destination 'platform=macOS,arch=arm64' \

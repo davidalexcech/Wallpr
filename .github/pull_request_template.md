@@ -2,16 +2,17 @@
 
 ## User impact
 
-[What changes and why]
+[What changes and why?]
 
 ## Verification
 
-- [ ] Local build and relevant tests
-- [ ] CI for this change
-- [ ] Manual checks for changed behavior
+- [ ] `bash scripts/test-gradient.sh` for rendering, editing, library, or export changes
+- [ ] `bash scripts/test-history.sh` for legacy import changes
+- [ ] Release build for app changes, using the [build recipe](https://github.com/davidalexcech/Wallpr/blob/main/.agents/skills/macos-build-test/SKILL.md)
+- [ ] Relevant manual checks, including keyboard access and light and dark appearances for UI changes
 
-[Commands, results, macOS version and remaining coverage gaps]
+[Record commands, results, macOS version, and any checks not performed.]
 
 ## Compatibility
 
-[Data migrations, deployment target, permissions or entitlements, if affected]
+[Note changes to saved data and archive versions, rendering of existing wallpapers, deployment target, permissions, or entitlements.]

@@ -1,0 +1,28 @@
+# Optional manual verification example. The active workflow is ci.yml.
+name: Wallpr manual verification example
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify history
+        run: bash scripts/test-history.sh
+      - name: Verify rendering, editing, library, and export
+        run: bash scripts/test-gradient.sh
+      - name: Build ad hoc signed Apple silicon app
+        run: |
+          xcodebuild -project Wallpr-Mac.xcodeproj -scheme Wallpr \
+            -configuration Release -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$RUNNER_TEMP/wallpr" CODE_SIGN_IDENTITY=- build
