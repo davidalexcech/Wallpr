@@ -5,7 +5,8 @@ This plan tracks outstanding work. Current behavior and code locations are docum
 ## Next up
 
 - [x] Complete user visual review of Glass Arcs, Dichroic Film, Planets & Stars, Starfield, and Earth from Orbit; remove their Beta labels.
-- [ ] Begin the 2.0 GPU renderer work: benchmark representative previews and exports, prototype one stable generator, and verify image parity and CPU fallback before expanding coverage.
+- [x] Start the 2.0 Metal renderer for all built-in generators, editable layers, bends, brush strokes, and post-blur grain, with CPU fallback and automated parity checks.
+- [ ] Profile and refine 2.0 GPU rendering across devices, previews, exports, cancellation, memory pressure, and large libraries; validate live interaction, both appearances, and macOS 14.
 - [ ] Review the revised Liquid Ink, Hypernova spectrum, and Light Caustics styles across seeds, Look endpoints, crops, export sizes, and both appearances; measure preview and export performance.
 - [ ] Review Liquid Metal, editable paper sheets, multi-pole Magnetic Fields and their styles, Glass Arcs, and palette previews across seeds, Look endpoints, crops, both appearances, and keyboard navigation. Measure preview and export performance.
 - [ ] Review the revised square canvas, Gradient transitions, three Waves styles, and all Contours styles in the live app across seeds, sizes, and Look endpoints. Refine terrain shading, fine-line legibility, and sharp-to-blurred transitions based on that review.
@@ -25,7 +26,9 @@ This plan tracks outstanding work. Current behavior and code locations are docum
 ## Performance and navigation
 
 - [x] Reuse recent thumbnail renders, lower their scheduling priority, avoid unnecessary renderer setup, and make sidebar filtering and empty states clearer.
-- [ ] Benchmark a Metal compute renderer against the CPU implementation, including image parity, cancellation, memory use, and fallback before adopting it. GPU-backed blur already uses Core Image.
+- [x] Compare Metal rendering against the CPU reference and verify fallback and cancellation for the initial port.
+- [x] Add a repeatable CPU/GPU benchmark for all built-in generators. On an M4 Pro, warm 1024 × 1024 median render times ranged from 0.017–0.414 s on the CPU and 0.002–0.005 s on the GPU (three runs, no blur or grain).
+- [ ] Benchmark GPU and CPU time, memory, and energy on representative Macs and generators; profile 6K and 8K exports and concurrent preview updates.
 - [ ] Measure preview and export performance across representative generators and large libraries; review sidebar filtering, thumbnail reuse, and keyboard navigation in both appearances.
 
 ## Live acceptance checks

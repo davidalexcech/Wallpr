@@ -58,6 +58,7 @@ enum GradientGeneration {
         try checkGrainAfterBlur()
         try checkExtendedArtwork()
         print("Passed fixed seeds, angular center and both sides of the sweep, device preview crops, and dithering")
+        try await GradientGPUChecks.run()
         try await WallpaperEditing.run()
         try await WallpaperExportChecks.run()
     }

@@ -3,16 +3,20 @@ import Foundation
 import ImageIO
 
 /// Samples an equirectangular surface map without involving SwiftUI.
-private struct PlanetTexture {
+struct PlanetTexture {
     let width: Int
     let height: Int
     let pixels: [UInt8]
 
     static func load(_ name: String) -> PlanetTexture? {
         let bundleURL = Bundle.main.url(forResource: name, withExtension: "jpg")
-        let sourceURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        #if WALLPR_TESTING
+        let sourceURL = bundleURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("Wallpr-Mac/Resources/\(name).jpg")
-        guard let source = CGImageSourceCreateWithURL((bundleURL ?? sourceURL) as CFURL, nil),
+        #else
+        guard let sourceURL = bundleURL else { return nil }
+        #endif
+        guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let width = image.width, height = image.height
@@ -95,18 +99,21 @@ enum SpacePattern {
         return PatternSample(value: 0, color: SIMD3(min(1, color.x), min(1, color.y), min(1, color.z)))
     }
 
-    private static func planetColor(_ model: PlanetModel, longitude: Double, latitude: Double, complexity: Double) -> SIMD3<Double> {
-        let texture: PlanetTexture?
+    static func texture(for model: PlanetModel) -> PlanetTexture? {
         switch model {
-        case .earth: texture = earthTexture
-        case .mercury: texture = mercuryTexture
-        case .venus: texture = venusTexture
-        case .mars: texture = marsTexture
-        case .jupiter: texture = jupiterTexture
-        case .saturn: texture = saturnTexture
-        case .uranus: texture = uranusTexture
-        case .neptune: texture = neptuneTexture
+        case .earth: earthTexture
+        case .mercury: mercuryTexture
+        case .venus: venusTexture
+        case .mars: marsTexture
+        case .jupiter: jupiterTexture
+        case .saturn: saturnTexture
+        case .uranus: uranusTexture
+        case .neptune: neptuneTexture
         }
+    }
+
+    private static func planetColor(_ model: PlanetModel, longitude: Double, latitude: Double, complexity: Double) -> SIMD3<Double> {
+        let texture = texture(for: model)
         if let texture { return texture.color(longitude: longitude, latitude: latitude) }
         let variation = sin(longitude * 5 + sin(latitude * 8)) * cos(latitude * 9 - longitude * 3)
         let fine = sin(longitude * 19 + latitude * 13) * cos(latitude * 23 - longitude * 11)

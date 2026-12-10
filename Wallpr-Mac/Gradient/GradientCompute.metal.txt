@@ -1,0 +1,392 @@
+#include <metal_stdlib>
+using namespace metal;
+
+static float safeAtan2(float y, float x) {
+    return x == 0 && y == 0 ? 0 : atan2(y, x);
+}
+
+static float2 objectLocal(float2 point, float4 object, float4 rotation) {
+    float2 delta = point - object.xy;
+    return float2(delta.x * rotation.x + delta.y * rotation.y,
+                  delta.y * rotation.x - delta.x * rotation.y);
+}
+
+static float3 curtain(float x, float y, float phase, float detail, float symmetry) {
+    float sweep = y + 0.22f * sin(x * 3.5f + phase) * (1 - 0.75f * symmetry);
+    float folds = sin(x * (10 + 22 * detail) + phase + sweep * 5);
+    float ripples = sin(x * (23 + 35 * detail) - phase * 0.6f);
+    float center = sweep + 0.035f * detail * folds;
+    float envelope = exp(-center * center * (35 + 20 * detail));
+    float filamentPhase = x * (35 + 65 * detail) + phase + 1.4f * sin(x * 13 + phase);
+    float filaments = pow(0.5f + 0.5f * sin(filamentPhase), 5.0f);
+    float rays = 0.45f + 0.23f * (0.5f + 0.5f * folds) + detail * 0.44f * filaments;
+    float secondary = exp(-pow(sweep - 0.13f - 0.035f * ripples, 2.0f) * 65) * detail * 0.38f;
+    float color = 0.5f + 0.38f * sin(x * 2.8f + phase * 0.35f + folds * 0.18f);
+    return float3(envelope * rays, secondary, color);
+}
+
+// The parameter layout is shared with GradientGPU.swift. Positions and transforms
+// are normalized to the square artwork; output is an RGBA8 row tile.
+kernel void wallprRender(device uchar4 *output [[buffer(0)]],
+                         constant float4 *ramp [[buffer(1)]],
+                         constant float *p [[buffer(2)]],
+                         constant uint *m [[buffer(3)]],
+                         constant float4 *bends [[buffer(4)]],
+                         constant float *stops [[buffer(5)]],
+                         constant float4 *objects [[buffer(6)]],
+                         constant float4 *auroraRamp [[buffer(7)]],
+                         constant float4 *brush [[buffer(8)]],
+                         constant uint *brushOffsets [[buffer(9)]],
+                         constant uint *brushIndices [[buffer(10)]],
+                         device const uchar4 *mercury [[buffer(11)]],
+                         device const uchar4 *venus [[buffer(12)]],
+                         device const uchar4 *earth [[buffer(13)]],
+                         device const uchar4 *mars [[buffer(14)]],
+                         device const uchar4 *jupiter [[buffer(15)]],
+                         device const uchar4 *saturn [[buffer(16)]],
+                         device const uchar4 *uranus [[buffer(17)]],
+                         device const uchar4 *neptune [[buffer(18)]],
+                         constant uint *textureInfo [[buffer(19)]],
+                         uint2 tid [[thread_position_in_grid]]) {
+    uint width = m[0], y = tid.y + m[2], x = tid.x;
+    if (x >= width || y >= m[1]) return;
+    uint mode = m[3], shape = m[4];
+    ulong seed = (ulong(m[9]) << 32) | ulong(m[8]);
+    float complexity = p[9], symmetry = p[10], phase = p[11];
+    float2 center = float2(p[0], p[1]) + (float2(x, y) + 0.5f) * float2(p[2] / float(width), p[3] / float(m[1]));
+    float2 point = center;
+    if (mode == 1) {
+        float ax = center.x * 2.0f * M_PI_F + phase * 0.7f;
+        float ay = center.y * 2.0f * M_PI_F + phase;
+        point.x += ((0.12f + complexity * 0.12f) * sin(ay) + complexity * 0.035f * sin(ay * 2 + phase)) * (1 - 0.65f * symmetry);
+        point.y += ((0.06f + complexity * 0.06f) * sin(ax) + complexity * 0.022f * sin(ax * 2 - phase)) * (1 - 0.65f * symmetry);
+    }
+    for (uint i = 0; i < m[5]; ++i) {
+        float4 bend = bends[i];
+        float2 delta = center - bend.xy;
+        float influence = exp(-dot(delta, delta) / 0.045f);
+        point -= bend.zw * influence;
+    }
+    if (m[15] != 0) {
+        uint column = uint(clamp(int(center.x * 16), 0, 15));
+        uint row = uint(clamp(int(center.y * 16), 0, 15));
+        uint cell = row * 16 + column;
+        for (uint i = brushOffsets[cell]; i < brushOffsets[cell + 1]; ++i) {
+            uint index = brushIndices[i] * 2;
+            float4 dab = brush[index], settings = brush[index + 1];
+            float2 delta = center - dab.xy;
+            float distance = dot(delta, delta), radius = settings.x;
+            if (distance < 4 * radius * radius) {
+                float influence = exp(-distance / (radius * radius * 0.5f)) * settings.y;
+                point -= dab.zw * influence;
+            }
+        }
+    }
+    float2 transformed = point - float2(0.5f + p[4], 0.5f + p[5]);
+    point = float2(transformed.x * p[7] + transformed.y * p[8], transformed.y * p[7] - transformed.x * p[8]) * p[6] + 0.5f;
+    float value = point.y, highlight = 0, shadow = 0, auroraGlow = 0;
+    float3 direct = float3(-1);
+    if (mode == 0) {
+        float2 delta = point - float2(p[13], p[14]);
+        if (shape == 0) {
+            float2 axis = float2(p[15], p[16]);
+            value = dot(delta, axis) / max(dot(axis, axis), 1.0e-30f);
+        } else if (shape == 1) {
+            value = length(delta) / p[17];
+        } else {
+            float distance = dot(delta, delta);
+            if (distance < 1.0e-20f) value = 0.5f;
+            else {
+                float turns = atan2(delta.y, delta.x) / (2 * M_PI_F) - p[18];
+                float angle = turns - floor(turns), sweep = p[17];
+                float progress = angle <= sweep ? angle / sweep : (1 - angle) / (1 - sweep);
+                value = 0.5f + (progress - 0.5f) * distance / (distance + 0.000001f);
+            }
+        }
+        if (value >= 0 && value <= 1) value += complexity * 0.12f * value * (1 - value) * (2 * value - 1);
+        float centered = 1 - abs(2 * clamp(value, 0.0f, 1.0f) - 1);
+        value = mix(value, centered, symmetry);
+    } else if (mode == 1) {
+        float angle = point.x * 2 * M_PI_F + phase * 0.7f;
+        float curve = (0.06f + complexity * 0.06f) * sin(angle) + complexity * 0.022f * sin(angle * 2 - phase);
+        float flow = point.y + curve * 2.8f + 0.12f * value + 0.055f * sin(point.y * 2 * M_PI_F + phase);
+        float turn = flow * (1.3f + complexity * 0.8f) + phase / (2 * M_PI_F);
+        float ridge = sin(turn * 2 * M_PI_F);
+        value = 0.5f + 0.5f * ridge;
+        if (m[7] == 0) { float edge = max(0.0f, 1 - abs(ridge) * 7); highlight = edge * edge * 0.13f; }
+        if (m[7] == 2) { int count = int(m[6]); int band = int(floor(turn * float(count))); value = stops[(band % count + count) % count]; }
+    } else if (mode == 2) {
+        float2 q = point - 0.5f;
+        float frequency = 3 + 19 * complexity, distortion = 2.2f * (1 - symmetry);
+        float a = sin(q.x * frequency + distortion * sin(q.y * 4 + phase) + phase);
+        float b = sin(q.y * frequency - distortion * sin(q.x * 4 - phase) - phase);
+        float natural = (a + b) * 0.5f;
+        float symmetric = (cos(q.x * frequency) + cos(q.y * frequency)) * 0.5f;
+        float interference = mix(natural, symmetric, symmetry);
+        float glint = pow(max(0.0f, 1 - abs(interference) * (3 + 5 * complexity)), 2.0f);
+        value = 0.5f + mix(point.y, 0.5f, symmetry) * 0.25f + interference * 0.25f;
+        if (m[7] == 0) highlight = glint * (0.12f + 0.14f * complexity);
+        if (m[7] == 2) { int count = int(m[6]); int band = int(floor((interference + 1) * float(count) * 2)); value = stops[(band % count + count) % count]; }
+    } else if (mode == 3 || mode == 4 || mode == 5) {
+        float2 q = point - 0.5f;
+        if (mode == 3 && m[7] == 0) {
+            float field = q.y * 1.8f + 0.28f * sin(q.x * (5 + complexity * 4) + phase) * (1 - 0.5f * symmetry) + 0.12f * sin(q.y * 10 - phase);
+            float band = abs(sin(field * (5 + complexity * 3) + phase));
+            value = 0.5f + field * 0.55f + 0.15f * sin(q.x * 4 - q.y * 3);
+            highlight = pow(max(0.0f, 1 - band), 18.0f) * 0.55f;
+            shadow = 0.88f - pow(max(0.0f, 1 - band), 1.4f) * 0.78f;
+        } else {
+            bool ink = mode != 3;
+            float detail = mode == 4 ? -0.5f + complexity * 5.4f : (mode == 5 ? -0.15f + complexity * 3.8f : complexity);
+            float warp = 1 - 0.65f * symmetry, u = q.x * 2.8f, v = q.y * 2.8f;
+            for (int i = 0; i < 4; ++i) {
+                float f = float(i), strength = ink ? 0.38f + 0.14f * min(detail, 1.0f) : 0.45f + detail * 0.18f;
+                float nu = u + warp * strength * sin(v * (1.8f + f * 0.25f) + phase + f);
+                float nv = v + warp * strength * sin(u * (2.1f + f * 0.20f) - phase * 0.7f - f);
+                u = nu; v = nv;
+            }
+            float flow = u * 0.70f + v * 0.52f + 0.32f * sin(u * 2.4f - v * 1.3f + phase);
+            float ribbons = sin(flow * (3.3f + detail * 3.5f) + phase);
+            if (ink) {
+                value = 0.5f + 0.5f * tanh(ribbons * 1.8f) / tanh(1.8f);
+                if (mode == 5) {
+                    float steps = 12 + round(complexity * 32);
+                    float ridge = 1 - abs(2 * (value * steps - floor(value * steps)) - 1);
+                    value = floor(clamp(value, 0.0f, 1.0f) * steps) / steps;
+                    highlight = pow(max(0.0f, ridge), 12.0f) * 0.08f;
+                }
+            } else {
+                float contour = abs(sin(flow * (8 + 6 * detail) - phase));
+                value = 0.50f + 0.46f * ribbons + 0.09f * sin(v * 2.5f + phase);
+                highlight = pow(max(0.0f, 1 - contour), 14.0f) * 0.16f;
+                shadow = 0.10f + 0.18f * pow(contour, 4.0f);
+            }
+        }
+    } else if (mode == 7) {
+        float x = point.x - 0.5f, y = point.y - 0.5f;
+        float warpedX = x + 0.06f * sin(y * 6 + phase), warpedY = y + 0.05f * sin(x * 7 - phase * 0.7f);
+        float hillX = warpedX + 0.20f + 0.08f * sin(phase), hillY = warpedY + 0.10f + 0.06f * cos(phase);
+        float valleyX = warpedX - 0.23f + 0.06f * cos(phase), valleyY = warpedY - 0.18f + 0.07f * sin(phase);
+        float peak = exp(-(hillX * hillX * 9 + hillY * hillY * 13));
+        float basin = exp(-(valleyX * valleyX * 12 + valleyY * valleyY * 8));
+        float foldX = warpedX * 8 + phase, foldY = warpedY * 7 - phase * 0.4f;
+        float detailX = warpedX * 17 + warpedY * 5 + phase, detailY = warpedY * 13 - warpedX * 4;
+        float natural = 0.48f + 0.34f * peak - 0.28f * basin + 0.09f * sin(foldX) * cos(foldY) +
+                        0.035f * sin(detailX) * cos(detailY) * complexity;
+        float radius = length(float2(x, y)), radialPhase = radius * 6 + phase * 0.3f, radialDetail = radius * 13 + phase;
+        float radial = 0.50f + 0.30f * cos(radialPhase) + 0.05f * complexity * cos(radialDetail);
+        float elevation = clamp(mix(natural, radial, symmetry), 0.0f, 1.0f);
+        float frequency = 10 + 14 * complexity, levels = elevation * frequency;
+        float distance = abs((levels - floor(levels)) - 0.5f);
+        float naturalDX = -6.12f * hillX * peak + 6.72f * valleyX * basin + 0.72f * cos(foldX) * cos(foldY) +
+            0.035f * complexity * (17 * cos(detailX) * cos(detailY) + 4 * sin(detailX) * sin(detailY));
+        float naturalDY = -8.84f * hillY * peak + 4.48f * valleyY * basin - 0.63f * sin(foldX) * sin(foldY) +
+            0.035f * complexity * (5 * cos(detailX) * cos(detailY) - 13 * sin(detailX) * sin(detailY));
+        float radialSlope = -1.8f * sin(radialPhase) - 0.65f * complexity * sin(radialDetail);
+        float dx = mix(naturalDX, radialSlope * x / max(radius, 0.000001f), symmetry);
+        float dy = mix(naturalDY, radialSlope * y / max(radius, 0.000001f), symmetry);
+        float footprint = max(0.00001f, length(float2(dx * p[21], dy * p[22])) * frequency);
+        float lineWidth = length(float2(dx, dy)) * frequency * 0.0013f;
+        float line = clamp((lineWidth + 0.5f * footprint - distance) / footprint, 0.0f, 1.0f);
+        if (m[13] == 0) value = elevation;
+        else if (m[13] == 1) { int count = int(m[6]); int band = int(floor(levels + 0.5f)); value = stops[(band % count + count) % count]; }
+        else { uint band = min(m[6] - 1, uint(elevation * float(m[6]))); value = stops[band]; }
+        shadow = line * (int(floor(levels)) % 5 == 0 ? 0.48f : 0.28f);
+    } else if (mode == 8) {
+        value = stops[m[6] - 1];
+        for (uint i = 0; i < m[10]; ++i) {
+            float4 object = objects[i * 2], rotation = objects[i * 2 + 1];
+            float2 local = objectLocal(point, object, rotation); float variant = object.w;
+            float asymmetric = 0.075f * sin(local.x * 3.2f + phase + variant * 0.42f) +
+                complexity * 0.065f * sin(local.x * (7 + complexity * 7) - phase + variant * 0.8f);
+            float symmetric = 0.055f * cos(local.x * 3.2f) + complexity * 0.055f * cos(local.x * (7 + complexity * 7));
+            float distance = local.y - mix(asymmetric, symmetric, symmetry) * object.z / 0.32f;
+            if (distance >= 0) { value = stops[uint(variant) % m[6]]; shadow = 0.16f * exp(-distance * 65); highlight = 0.045f * exp(-distance * 100); }
+        }
+    } else if (mode == 9) {
+        float glass = 0, rim = 0;
+        for (uint i = 0; i < m[10]; ++i) {
+            float4 object = objects[i * 2], rotation = objects[i * 2 + 1];
+            float2 local = objectLocal(point, object, rotation); uint variant = uint(object.w), shape = variant % 4;
+            float x = abs(local.x * (0.9f + float(variant % 3) * 0.17f));
+            float y = abs(local.y * (1.0f + float(variant % 4) * 0.13f));
+            float distance;
+            if (shape == 1) distance = pow(pow(x, 3.2f) + pow(y, 3.2f), 1.0f / 3.2f);
+            else if (shape == 2) distance = pow(pow(x, 1.45f) + pow(y, 1.45f), 1.0f / 1.45f);
+            else if (shape == 3) distance = length(float2(x, y)) + 0.035f * sin(safeAtan2(local.y, local.x) * 3 + phase);
+            else distance = length(float2(x, y));
+            float edge = abs(distance - object.z);
+            float strength = variant < 4 ? 1 : clamp(complexity * 14 - float(variant - 4), 0.0f, 1.0f);
+            glass = max(glass, strength * max(0.0f, 1 - edge * 5) * 0.14f);
+            rim = max(rim, strength * exp(-edge * 65) * 0.28f);
+        }
+        value = 0.18f + 0.58f * point.y + glass; highlight = rim;
+    } else if (mode == 10) {
+        float angle = 0;
+        if (m[11] != 0) {
+            for (uint i = 0; i < m[10]; ++i) {
+                float4 object = objects[i * 2], rotation = objects[i * 2 + 1];
+                float2 local = objectLocal(point, object, rotation);
+                float sign = uint(object.w) % 2 == 0 ? 1.0f : -1.0f;
+                float shaping = (object.z / 0.1f - 1) * 0.35f, direction = safeAtan2(local.y, local.x);
+                angle += sign * (direction + shaping * sin(2 * direction));
+            }
+        } else {
+            float2 q = point - 0.5f; float skew = (1 - symmetry) * 0.18f * sin(phase);
+            angle = safeAtan2(q.y - skew, q.x + 0.3f) - safeAtan2(q.y + skew, q.x - 0.3f);
+        }
+        float frequency = 4 + round(12 * complexity), lines = cos(angle * frequency), filament = pow(max(0.0f, lines), 12.0f);
+        if (m[14] == 0) { value = 0.22f + 0.42f * point.y + 0.18f * lines; highlight = filament * 0.24f; }
+        else if (m[14] == 1) { value = 0.5f + 0.48f * lines; highlight = pow(max(0.0f, lines), 8.0f) * 0.10f; }
+        else if (m[14] == 2) { uint index = min(m[6] - 1, uint(floor((lines + 1) * 0.5f * float(m[6])))); value = stops[index]; highlight = filament * 0.12f; }
+        else { value = 0.22f + 0.35f * point.y + 0.22f * lines; highlight = pow(max(0.0f, lines), 3.0f) * 0.38f; }
+    } else if (mode == 11) {
+        if (m[11] != 0 && m[12] != 0 && m[10] > 0) {
+            float4 object = objects[0]; float2 local = objectLocal(point, object, objects[1]) / (object.z * 2);
+            float3 sample = curtain(local.x, local.y, phase, complexity, symmetry);
+            auroraGlow = min(1.0f, sample.x + sample.y); value = sample.z;
+        } else if (m[11] != 0) {
+            float strength = 0, weighted = 0;
+            for (uint i = 0; i < m[10]; ++i) {
+                float4 object = objects[i * 2]; float2 local = objectLocal(point, object, objects[i * 2 + 1]) / (object.z * 2);
+                float3 sample = curtain(local.x, local.y, phase, complexity, symmetry);
+                float amount = uint(object.w) == 1 ? sample.y : sample.x;
+                strength += amount; weighted += amount * sample.z;
+            }
+            auroraGlow = min(1.0f, strength); value = strength > 0.000001f ? weighted / strength : 0.5f;
+        } else {
+            float3 sample = curtain(point.x - 0.5f, point.y - 0.5f, phase, complexity, symmetry);
+            auroraGlow = min(1.0f, sample.x + sample.y); value = sample.z;
+        }
+        shadow = 0.55f * (1 - auroraGlow);
+    } else if (mode == 12) {
+        float2 q = point - 0.5f;
+        float band = q.y + (1 - symmetry) * (0.32f * q.x + 0.07f * sin(q.x * 5 + phase));
+        float clouds = 0.5f + 0.5f * sin(q.x * 17 + phase + 2 * sin(q.y * 13)) * cos(q.y * 23 - q.x * 7);
+        float dust = 0.5f + 0.5f * sin(q.x * 29 - q.y * 17 + phase) * sin(q.y * 31 + q.x * 9);
+        float milkyWay = exp(-band * band * 30) * (0.24f + 0.42f * clouds) * (0.70f + 0.30f * dust);
+        float sx = q.x * 65, sy = q.y * 65;
+        long ix = long(floor(sx)), iy = long(floor(sy));
+        ulong starHash = as_type<ulong>(ix) * 0x9E3779B97F4A7C15ul ^ as_type<ulong>(iy) * 0xBF58476D1CE4E5B9ul ^ seed;
+        starHash = (starHash ^ (starHash >> 30)) * 0xBF58476D1CE4E5B9ul;
+        starHash = (starHash ^ (starHash >> 27)) * 0x94D049BB133111EBul;
+        starHash ^= starHash >> 31;
+        float star = 0;
+        if (float(starHash & 0xFFFFul) / 65535 < 0.025f + 0.22f * complexity) {
+            float fx = float((starHash >> 16) & 255ul) / 255, fy = float((starHash >> 24) & 255ul) / 255;
+            float distance = length(float2(sx - floor(sx) - fx, sy - floor(sy) - fy));
+            float brightness = 0.35f + 0.65f * float((starHash >> 32) & 255ul) / 255;
+            star = brightness * max(0.0f, 1 - distance * 5);
+        }
+        direct = float3(0.008f, 0.012f, 0.035f) + float3(0.30f, 0.28f, 0.48f) * milkyWay + star * 0.8f;
+        for (uint i = 0; i < m[10]; ++i) {
+            float4 object = objects[i * 2], rotation = objects[i * 2 + 1];
+            float2 local = objectLocal(point, object, rotation) / object.z;
+            float dx = local.x, dy = local.y, distanceSquared = dot(local, local);
+            uint model = uint(rotation.z);
+            if (model == 5) {
+                float ringY = (dy + dx * 0.22f) / 0.28f;
+                float ringDistance = length(float2(dx, ringY));
+                if (ringDistance >= 1.13f && ringDistance <= 1.8f && (distanceSquared >= 1 || dy > 0)) {
+                    float bands = 0.55f + 0.2f * sin(ringDistance * 75);
+                    direct = direct * 0.35f + float3(0.68f, 0.59f, 0.45f) * bands;
+                }
+            }
+            if (distanceSquared < 1) {
+                float z = sqrt(max(0.0f, 1 - distanceSquared));
+                float longitude = atan2(dx, max(0.00001f, z)) + rotation.w;
+                float latitude = asin(clamp(-dy, -1.0f, 1.0f));
+                float u = longitude / (2 * M_PI_F) + 0.5f; u -= floor(u);
+                uint tw = textureInfo[model * 2], th = textureInfo[model * 2 + 1];
+                uint tx = min(tw - 1, uint(u * float(tw)));
+                uint ty = min(th - 1, uint(max(0.0f, (0.5f - latitude / M_PI_F) * float(th))));
+                uint offset = ty * tw + tx;
+                uchar4 pixel;
+                switch (model) {
+                    case 0: pixel = mercury[offset]; break;
+                    case 1: pixel = venus[offset]; break;
+                    case 2: pixel = earth[offset]; break;
+                    case 3: pixel = mars[offset]; break;
+                    case 4: pixel = jupiter[offset]; break;
+                    case 5: pixel = saturn[offset]; break;
+                    case 6: pixel = uranus[offset]; break;
+                    default: pixel = neptune[offset]; break;
+                }
+                float light = clamp(0.22f + 0.78f * (z * 0.86f - dx * 0.42f - dy * 0.22f), 0.07f, 1.0f);
+                direct = float3(pixel.xyz) / 255 * light;
+                if (model == 2) direct += float3(0.05f, 0.22f, 0.42f) * pow(max(0.0f, 1 - z), 3.0f) * 0.20f;
+            } else if (model == 2) {
+                float haze = exp(-abs(sqrt(distanceSquared) - 1) * 40) * 0.10f;
+                direct += float3(0.12f, 0.40f, 0.85f) * haze;
+            }
+        }
+        direct = min(direct, 1.0f);
+    } else if (mode == 6) {
+        float2 q = point - 0.5f;
+        float fold = q.y + 0.22f * sin(q.x * 3.1f + phase) * (1 - symmetry) + 0.11f * sin(q.x * 6 - q.y * 4 + phase * 0.7f);
+        float ripple = sin(q.x * 5 + q.y * 7 + phase) * sin(q.y * 4 - q.x * 2);
+        float thickness = fold * (5 + 5 * complexity) + ripple * (0.45f + complexity * 0.8f);
+        float sheen = exp(-abs(fold) * 3);
+        float3 interference = pow(0.5f + 0.5f * cos(float3(thickness * 2.4f) + float3(0, 2.15f, 4.3f)), float3(1.65f));
+        float glint = exp(-abs(fold + 0.05f * sin(q.x * 8 + phase)) * 28) * 0.24f;
+        float shade = 1 - 0.25f * exp(-abs(fold - 0.08f) * 14);
+        direct = float3(0.09f + 0.42f * interference.x + 0.16f * interference.z,
+                        0.08f + 0.30f * interference.y + 0.14f * interference.z,
+                        0.12f + 0.42f * interference.z + 0.12f * interference.x) * shade + sheen * 0.06f + glint;
+    }
+    float repeated = value - floor(value / 2) * 2;
+    float position = mode == 0 ? clamp(value, 0.0f, 1.0f) : (repeated <= 1 ? repeated : 2 - repeated);
+    float rampSample = position * 4096;
+    uint index = min(uint(rampSample), 4096u);
+    float3 color = mix(ramp[index].xyz, ramp[min(index + 1, 4096u)].xyz, rampSample - float(index));
+    if (mode == 11) color = ramp[2048].xyz;
+    color *= (1 - shadow);
+    color += (1 - color) * min(1.0f, highlight);
+    if (auroraGlow > 0) {
+        float3 source = mix(auroraRamp[index].xyz, auroraRamp[min(index + 1, 4096u)].xyz, rampSample - float(index));
+        float luma = dot(source, float3(0.2126f, 0.7152f, 0.0722f));
+        float lift = max(0.0f, (0.62f - luma) / max(1 - luma, 0.000001f));
+        float3 luminous = source + (1 - source) * lift;
+        color = mix(color, luminous, auroraGlow);
+    }
+    if (mode == 6 || mode == 12) {
+        float luma = dot(direct, float3(0.2126f, 0.7152f, 0.0722f));
+        float3 delta = direct - luma;
+        float amount = clamp(p[19] / 100, -1.0f, 1.0f), scale = 1 + amount;
+        if (amount > 0) {
+            float maximum = INFINITY;
+            for (int i = 0; i < 3; ++i) {
+                if (delta[i] > 0) maximum = min(maximum, (1 - luma) / delta[i]);
+                else if (delta[i] < 0) maximum = min(maximum, -luma / delta[i]);
+            }
+            if (isfinite(maximum)) scale = 1 + (maximum - 1) * amount;
+        }
+        float3 saturated = luma + delta * scale;
+        float light = clamp(p[20] / 100, -1.0f, 1.0f);
+        color = light < 0 ? saturated * (1 + light) : saturated + (1 - saturated) * light;
+    }
+    ulong hash = seed ^ (ulong(y) * 0xBF58476D1CE4E5B9ul) ^ (ulong(x) * 0x9E3779B97F4A7C15ul);
+    hash = (hash ^ (hash >> 30)) * 0xBF58476D1CE4E5B9ul;
+    hash = (hash ^ (hash >> 27)) * 0x94D049BB133111EBul;
+    float noise = (float(hash >> 56) + 0.5f) / 256;
+    float dither = noise + p[12] * (noise - 0.5f);
+    output[tid.y * width + x] = uchar4(uchar3(clamp(color * 255 + dither, 0.0f, 255.0f)), 255);
+}
+
+// Grain is applied after Core Image blur so blur never softens the grain.
+kernel void wallprGrain(device uchar4 *pixels [[buffer(0)]],
+                        constant uint *m [[buffer(1)]],
+                        constant float &grain [[buffer(2)]],
+                        uint2 tid [[thread_position_in_grid]]) {
+    uint width = m[0], y = tid.y + m[2], x = tid.x;
+    if (x >= width || y >= m[1]) return;
+    ulong seed = (ulong(m[4]) << 32) | ulong(m[3]);
+    ulong hash = seed ^ (ulong(y) * 0xBF58476D1CE4E5B9ul) ^ (ulong(x) * 0x9E3779B97F4A7C15ul);
+    hash = (hash ^ (hash >> 30)) * 0xBF58476D1CE4E5B9ul;
+    hash = (hash ^ (hash >> 27)) * 0x94D049BB133111EBul;
+    float noise = (float(hash >> 56) + 0.5f) / 256;
+    float delta = grain * (noise - 0.5f);
+    uint index = tid.y * width + x;
+    uchar4 pixel = pixels[index];
+    pixels[index] = uchar4(uchar3(clamp(round(float3(pixel.xyz) + delta), 0.0f, 255.0f)), pixel.w);
+}

@@ -1,6 +1,11 @@
 # Changelog
 
-## [1.5](docs/releases/v1.5.md) — Draft
+## [2.0](docs/releases/v2.0.md) — Draft
+
+- Render built-in generators, editable objects, and Bend Brush strokes with Metal compute when available, with a CPU fallback. Metal also applies grain after blur.
+- Keep previews and exports on the shared renderer and compare GPU output against the CPU reference.
+
+## [1.5](docs/releases/v1.5.md) — Released
 
 - Use non-additive overlapping Glass Arcs with more and varied editable shapes.
 - Give Dichroic Film and the space generators intrinsic colors. Add a Milky Way background, eight selectable planet models, editable surface rotation, expanded space complexity, and attributed Earth and planet texture maps.

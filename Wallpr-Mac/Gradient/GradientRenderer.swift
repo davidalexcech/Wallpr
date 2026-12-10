@@ -8,8 +8,11 @@ enum GradientRenderer {
         CIContext(mtlDevice: $0, options: [.cacheIntermediates: false])
     }
     private static let cpuBlurContext = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
+    enum Backend { case automatic, cpu, gpu }
+
     enum RenderError: Error {
         case invalidSize
+        case gpuUnavailable
         case imageCreationFailed
     }
 
@@ -22,7 +25,7 @@ enum GradientRenderer {
                       warp: ArtworkWarp = ArtworkWarp(), extraWarps: [ArtworkWarp] = [],
                       waveStyle: WaveStyle = .flowing, contourStyle: ContourStyle = .flowing,
                       brushStrokes: [BrushStroke] = [], objects: [WallpaperObject]? = nil, prismStyle: PrismStyle = .waves,
-                      magneticStyle: MagneticStyle = .filaments) throws -> CGImage {
+                      magneticStyle: MagneticStyle = .filaments, backend: Backend = .automatic) throws -> CGImage {
         let viewport = viewport ?? WallpaperSize(width: width, height: height)
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: 4)
         let (byteCount, imageOverflow) = rowBytes.multipliedReportingOverflow(by: height)
@@ -103,123 +106,135 @@ enum GradientRenderer {
                                             objects: visibleObjects.map { $0.map(PatternObject.init) },
                                             pairedAurora: pairedAurora)
         let bends = ([warp] + extraWarps).filter { $0.dx != 0 || $0.dy != 0 }
-        // Index brush dabs by canvas cell so export cost depends on nearby strokes.
-        let gridSize = 16
-        var brushGrid = Array(repeating: [(BrushDab, Double, Double)](), count: gridSize * gridSize)
-        for stroke in brushStrokes where stroke.strength > 0 {
-            for dab in stroke.dabs {
-                let reach = stroke.radius * 2
-                let minX = max(0, Int(floor((dab.center.x - reach) * Double(gridSize))))
-                let maxX = min(gridSize - 1, Int(floor((dab.center.x + reach) * Double(gridSize))))
-                let minY = max(0, Int(floor((dab.center.y - reach) * Double(gridSize))))
-                let maxY = min(gridSize - 1, Int(floor((dab.center.y + reach) * Double(gridSize))))
-                if minX <= maxX && minY <= maxY {
-                    for row in minY...maxY {
-                        for column in minX...maxX {
-                            brushGrid[row * gridSize + column].append((dab, stroke.radius, stroke.strength))
+        let gpuPixels = backend == .cpu ? nil : try GradientGPU.pixels(
+            for: wallpaper, width: width, height: height, framing: framing, adjustments: adjustments,
+            viewport: viewport, generatorID: generatorID, bends: bends, brushStrokes: brushStrokes,
+            waveStyle: waveStyle, contourStyle: contourStyle, prismStyle: prismStyle,
+            magneticStyle: magneticStyle, objects: visibleObjects, pairedAurora: pairedAurora,
+            ramp: ramp, auroraRamp: auroraRamp)
+        var pixels: Data
+        if let gpuPixels {
+            pixels = gpuPixels
+        } else {
+            if backend == .gpu { throw RenderError.gpuUnavailable }
+            pixels = Data(count: byteCount)
+            // Index brush dabs by canvas cell so export cost depends on nearby strokes.
+            let gridSize = 16
+            var brushGrid = Array(repeating: [(BrushDab, Double, Double)](), count: gridSize * gridSize)
+            for stroke in brushStrokes where stroke.strength > 0 {
+                for dab in stroke.dabs {
+                    let reach = stroke.radius * 2
+                    let minX = max(0, Int(floor((dab.center.x - reach) * Double(gridSize))))
+                    let maxX = min(gridSize - 1, Int(floor((dab.center.x + reach) * Double(gridSize))))
+                    let minY = max(0, Int(floor((dab.center.y - reach) * Double(gridSize))))
+                    let maxY = min(gridSize - 1, Int(floor((dab.center.y + reach) * Double(gridSize))))
+                    if minX <= maxX && minY <= maxY {
+                        for row in minY...maxY {
+                            for column in minX...maxX {
+                                brushGrid[row * gridSize + column].append((dab, stroke.radius, stroke.strength))
+                            }
                         }
                     }
                 }
             }
-        }
-        let coordinates = (0..<width).map { left + (Double($0) + 0.5) * stepX }
-        // Wave offsets depend on only one axis each, so avoid trigonometry per pixel.
-        let waveY: [Double] = isWaves ? coordinates.map {
-            WavesPattern.verticalOffset(x: $0, canvasWidth: canvasWidth, canvasHeight: canvasHeight,
-                                        phase: phase, complexity: complexity)
-        } : []
-        var pixels = Data(count: byteCount)
-        try pixels.withUnsafeMutableBytes { rawBuffer in
-            let buffer = rawBuffer.bindMemory(to: UInt8.self)
-            for y in 0..<height {
-                try Task.checkCancellation()
-                let centerY = top + (Double(y) + 0.5) * stepY
-                let waveX = isWaves ? WavesPattern.horizontalOffset(y: centerY, canvasWidth: canvasWidth,
-                    canvasHeight: canvasHeight, phase: phase, complexity: complexity) : 0
-                let noiseRow = wallpaper.seed ^ (UInt64(y) &* 0xBF58476D1CE4E5B9)
-                var offset = y * rowBytes
+            let coordinates = (0..<width).map { left + (Double($0) + 0.5) * stepX }
+            // Wave offsets depend on only one axis each, so avoid trigonometry per pixel.
+            let waveY: [Double] = isWaves ? coordinates.map {
+                WavesPattern.verticalOffset(x: $0, canvasWidth: canvasWidth, canvasHeight: canvasHeight,
+                                            phase: phase, complexity: complexity)
+            } : []
+            try pixels.withUnsafeMutableBytes { rawBuffer in
+                let buffer = rawBuffer.bindMemory(to: UInt8.self)
+                for y in 0..<height {
+                    try Task.checkCancellation()
+                    let centerY = top + (Double(y) + 0.5) * stepY
+                    let waveX = isWaves ? WavesPattern.horizontalOffset(y: centerY, canvasWidth: canvasWidth,
+                        canvasHeight: canvasHeight, phase: phase, complexity: complexity) : 0
+                    let noiseRow = wallpaper.seed ^ (UInt64(y) &* 0xBF58476D1CE4E5B9)
+                    var offset = y * rowBytes
 
-                for x in 0..<width {
-                    let centerX = coordinates[x]
-                    var px = centerX + waveX * (1 - 0.65 * symmetry)
-                    var py = centerY + (isWaves ? waveY[x] * (1 - 0.65 * symmetry) : 0)
-                    for bend in bends {
-                        let dx = (centerX / canvasWidth - bend.center.x) * WallpaperCanvas.aspect
-                        let dy = centerY / canvasHeight - bend.center.y
-                        let influence = exp(-(dx * dx + dy * dy) / 0.045)
-                        px -= bend.dx * canvasWidth * influence
-                        py -= bend.dy * canvasHeight * influence
-                    }
-                    if !brushStrokes.isEmpty {
-                        let nx = centerX / canvasWidth
-                        let ny = centerY / canvasHeight
-                        let column = min(gridSize - 1, max(0, Int(nx * Double(gridSize))))
-                        let row = min(gridSize - 1, max(0, Int(ny * Double(gridSize))))
-                        for (dab, radius, strength) in brushGrid[row * gridSize + column] {
-                            let dx = nx - dab.center.x
-                            let dy = ny - dab.center.y
-                            let distance = dx * dx + dy * dy
-                            if distance < 4 * radius * radius {
-                                let influence = exp(-distance / (radius * radius * 0.5)) * strength
-                                px -= dab.dx * canvasWidth * influence
-                                py -= dab.dy * canvasHeight * influence
+                    for x in 0..<width {
+                        let centerX = coordinates[x]
+                        var px = centerX + waveX * (1 - 0.65 * symmetry)
+                        var py = centerY + (isWaves ? waveY[x] * (1 - 0.65 * symmetry) : 0)
+                        for bend in bends {
+                            let dx = (centerX / canvasWidth - bend.center.x) * WallpaperCanvas.aspect
+                            let dy = centerY / canvasHeight - bend.center.y
+                            let influence = exp(-(dx * dx + dy * dy) / 0.045)
+                            px -= bend.dx * canvasWidth * influence
+                            py -= bend.dy * canvasHeight * influence
+                        }
+                        if !brushStrokes.isEmpty {
+                            let nx = centerX / canvasWidth
+                            let ny = centerY / canvasHeight
+                            let column = min(gridSize - 1, max(0, Int(nx * Double(gridSize))))
+                            let row = min(gridSize - 1, max(0, Int(ny * Double(gridSize))))
+                            for (dab, radius, strength) in brushGrid[row * gridSize + column] {
+                                let dx = nx - dab.center.x
+                                let dy = ny - dab.center.y
+                                let distance = dx * dx + dy * dy
+                                if distance < 4 * radius * radius {
+                                    let influence = exp(-distance / (radius * radius * 0.5)) * strength
+                                    px -= dab.dx * canvasWidth * influence
+                                    py -= dab.dy * canvasHeight * influence
+                                }
                             }
                         }
-                    }
-                    let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
-                    var sample = PatternSample(value: generatorID == GradientGenerator.id ?
-                        project(point.x * canvasWidth, point.y * canvasHeight) : point.y)
-                    if let sampler {
-                        sample = sampler(PatternInput(point: point, value: sample.value), patternContext)
-                    } else {
-                        if generatorID == GradientGenerator.id && (0...1).contains(sample.value) {
-                            // Detail adjusts contrast smoothly without creating additional bands.
-                            sample.value += complexity * 0.12 * sample.value * (1 - sample.value) * (2 * sample.value - 1)
+                        let point = mapping.artworkPoint(GradientPoint(x: px / canvasWidth, y: py / canvasHeight))
+                        var sample = PatternSample(value: generatorID == GradientGenerator.id ?
+                            project(point.x * canvasWidth, point.y * canvasHeight) : point.y)
+                        if let sampler {
+                            sample = sampler(PatternInput(point: point, value: sample.value), patternContext)
+                        } else {
+                            if generatorID == GradientGenerator.id && (0...1).contains(sample.value) {
+                                // Detail adjusts contrast smoothly without creating additional bands.
+                                sample.value += complexity * 0.12 * sample.value * (1 - sample.value) * (2 * sample.value - 1)
+                            }
+                            let centered = 1 - abs(2 * (0...1).clamping(sample.value) - 1)
+                            sample.value = sample.value * (1 - symmetry) + centered * symmetry
                         }
-                        let centered = 1 - abs(2 * (0...1).clamping(sample.value) - 1)
-                        sample.value = sample.value * (1 - symmetry) + centered * symmetry
-                    }
-                    let value = sample.value
-                    let highlight = sample.highlight
-                    let shadow = sample.shadow
-                    let spaceLight = sample.spaceLight
-                    // Gradients extend their end colors; patterned generators continue by reflection.
-                    let repeated = value - floor(value / 2) * 2
-                    let position = generatorID == GradientGenerator.id ? (0...1).clamping(value) :
-                        (repeated <= 1 ? repeated : 2 - repeated)
-                    let rampSample = position * last
-                    let index = Int(rampSample)
-                    let fraction = rampSample - Double(index)
-                    let base = ramp[index] + (ramp[min(index + 1, ramp.count - 1)] - ramp[index]) * fraction
-                    let background = generatorID == WallpaperGeneration.auroraID ? ramp[ramp.count / 2] : base
-                    let shaded = background * (1 - shadow)
-                    var color = shaded + (SIMD3(repeating: 1) - shaded) * min(1, highlight + spaceLight)
-                    if let intrinsic = sample.color {
-                        let source = GradientColor(red: intrinsic.x, green: intrinsic.y, blue: intrinsic.z)
-                        let brightness: Double
-                        switch adjustments.tone {
-                        case .light: brightness = 12
-                        case .dark: brightness = -15
-                        case .default: brightness = 0
-                        case nil: brightness = adjustments.brightness
+                        let value = sample.value
+                        let highlight = sample.highlight
+                        let shadow = sample.shadow
+                        let spaceLight = sample.spaceLight
+                        // Gradients extend their end colors; patterned generators continue by reflection.
+                        let repeated = value - floor(value / 2) * 2
+                        let position = generatorID == GradientGenerator.id ? (0...1).clamping(value) :
+                            (repeated <= 1 ? repeated : 2 - repeated)
+                        let rampSample = position * last
+                        let index = Int(rampSample)
+                        let fraction = rampSample - Double(index)
+                        let base = ramp[index] + (ramp[min(index + 1, ramp.count - 1)] - ramp[index]) * fraction
+                        let background = generatorID == WallpaperGeneration.auroraID ? ramp[ramp.count / 2] : base
+                        let shaded = background * (1 - shadow)
+                        var color = shaded + (SIMD3(repeating: 1) - shaded) * min(1, highlight + spaceLight)
+                        if let intrinsic = sample.color {
+                            let source = GradientColor(red: intrinsic.x, green: intrinsic.y, blue: intrinsic.z)
+                            let brightness: Double
+                            switch adjustments.tone {
+                            case .light: brightness = 12
+                            case .dark: brightness = -15
+                            case .default: brightness = 0
+                            case nil: brightness = adjustments.brightness
+                            }
+                            color = brightness == 0 && adjustments.saturation == 0 ? intrinsic :
+                                adjusted(source, brightness: brightness, saturation: adjustments.saturation)
                         }
-                        color = brightness == 0 && adjustments.saturation == 0 ? intrinsic :
-                            adjusted(source, brightness: brightness, saturation: adjustments.saturation)
+                        if sample.auroraGlow > 0 {
+                            let source = auroraRamp[index] + (auroraRamp[min(index + 1, auroraRamp.count - 1)] - auroraRamp[index]) * fraction
+                            let luma = source.x * 0.2126 + source.y * 0.7152 + source.z * 0.0722
+                            let lift = max(0, (0.62 - luma) / max(1 - luma, 0.000001))
+                            let luminous = source + (SIMD3(repeating: 1) - source) * lift
+                            color = color * (1 - sample.auroraGlow) + luminous * sample.auroraGlow
+                        }
+                        let noise = noise(x: x, row: noiseRow)
+                        let dither = noise + (adjustments.blur == 0 ? grain : 0) * (noise - 0.5)
+                        buffer[offset] = quantize(color.x, offset: dither)
+                        buffer[offset + 1] = quantize(color.y, offset: dither)
+                        buffer[offset + 2] = quantize(color.z, offset: dither)
+                        buffer[offset + 3] = 255
+                        offset += 4
                     }
-                    if sample.auroraGlow > 0 {
-                        let source = auroraRamp[index] + (auroraRamp[min(index + 1, auroraRamp.count - 1)] - auroraRamp[index]) * fraction
-                        let luma = source.x * 0.2126 + source.y * 0.7152 + source.z * 0.0722
-                        let lift = max(0, (0.62 - luma) / max(1 - luma, 0.000001))
-                        let luminous = source + (SIMD3(repeating: 1) - source) * lift
-                        color = color * (1 - sample.auroraGlow) + luminous * sample.auroraGlow
-                    }
-                    let noise = noise(x: x, row: noiseRow)
-                    let dither = noise + (adjustments.blur == 0 ? grain : 0) * (noise - 0.5)
-                    buffer[offset] = quantize(color.x, offset: dither)
-                    buffer[offset + 1] = quantize(color.y, offset: dither)
-                    buffer[offset + 2] = quantize(color.z, offset: dither)
-                    buffer[offset + 3] = 255
-                    offset += 4
                 }
             }
         }
@@ -251,6 +266,12 @@ enum GradientRenderer {
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
                                             CGBitmapInfo.byteOrder32Big.rawValue) else { throw RenderError.imageCreationFailed }
             context.draw(output, in: bounds)
+            let gpuGrain = backend == .cpu ? false : try GradientGPU.applyGrain(
+                to: rawBuffer, width: width, height: height, seed: wallpaper.seed, grain: grain)
+            if gpuGrain { return }
+            if backend == .gpu { throw RenderError.gpuUnavailable }
+            // A failed GPU pass may have changed earlier tiles; restore the source first.
+            if backend != .cpu { context.draw(output, in: bounds) }
             let buffer = rawBuffer.bindMemory(to: UInt8.self)
             for y in 0..<height {
                 try Task.checkCancellation()
