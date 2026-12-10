@@ -227,7 +227,10 @@ struct WallpaperLibraryView: View {
         isWorking = true
         Task {
             defer { isWorking = false }
-            do { entries = try await WallpaperLibrary.shared.rename(id, to: name) }
+            do {
+                entries = try await WallpaperLibrary.shared.rename(id, to: name)
+                NotificationCenter.default.post(name: .wallpaperLibraryChanged, object: nil)
+            }
             catch { operationError = error.localizedDescription }
         }
     }
@@ -239,6 +242,7 @@ struct WallpaperLibraryView: View {
             do {
                 entries = try await WallpaperLibrary.shared.delete(id)
                 if selected == id { selected = nil }
+                NotificationCenter.default.post(name: .wallpaperLibraryChanged, object: nil)
             } catch { operationError = error.localizedDescription }
         }
     }
@@ -251,6 +255,7 @@ struct WallpaperLibraryView: View {
                 let result = try await WallpaperLibrary.shared.duplicate(id)
                 entries = result.entries
                 selected = result.id
+                NotificationCenter.default.post(name: .wallpaperLibraryChanged, object: nil)
             } catch { operationError = error.localizedDescription }
         }
     }

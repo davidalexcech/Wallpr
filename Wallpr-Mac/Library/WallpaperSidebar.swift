@@ -2,6 +2,12 @@ import SwiftUI
 
 struct WallpaperSidebar: View {
     enum Kind { case history, library }
+    private enum SortOrder: String, CaseIterable {
+        case newest = "Newest First"
+        case oldest = "Oldest First"
+        case name = "Name"
+    }
+
     let kind: Kind
     let onOpen: (WallpaperComposition) -> Void
     @State private var history: [HistoryWallpaper] = []
@@ -9,27 +15,44 @@ struct WallpaperSidebar: View {
     @State private var search = ""
     @State private var generator = ""
     @State private var shape = ""
-    @State private var sort = "Newest First"
+    @State private var sort = SortOrder.newest
     @State private var error: String?
+    @State private var isLoading = true
 
     private struct Item: Identifiable {
         let id: UUID
         let name: String
+        let detail: String
         let date: Date
         let composition: WallpaperComposition
     }
 
+    private var hasFilters: Bool {
+        !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !generator.isEmpty || !shape.isEmpty
+    }
+
     private var items: [Item] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let all: [Item] = kind == .history ? history.map {
-            Item(id: $0.id, name: WallpaperGeneration.name(for: $0.composition.generatorID), date: $0.generatedAt, composition: $0.composition)
-        } : library.map { Item(id: $0.id, name: $0.name, date: $0.savedAt, composition: $0.composition) }
+            Item(id: $0.id, name: WallpaperGeneration.name(for: $0.composition.generatorID),
+                 detail: $0.action, date: $0.generatedAt, composition: $0.composition)
+        } : library.map {
+            Item(id: $0.id, name: $0.name, detail: WallpaperGeneration.name(for: $0.composition.generatorID),
+                 date: $0.savedAt, composition: $0.composition)
+        }
         return all.filter {
-            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) &&
+            (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.detail.localizedCaseInsensitiveContains(query)) &&
             (generator.isEmpty || $0.composition.generatorID == generator) &&
             (shape.isEmpty || ($0.composition.generatorID == GradientGenerator.id && $0.composition.gradient.geometry.shape.rawValue == shape))
-        }.sorted {
-            if sort == "Name" && $0.name != $1.name { return $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            return sort == "Oldest First" ? $0.date < $1.date : $0.date > $1.date
+        }.sorted { left, right in
+            if sort == .name {
+                let comparison = left.name.localizedStandardCompare(right.name)
+                if comparison != .orderedSame { return comparison == .orderedAscending }
+            }
+            if left.date != right.date {
+                return sort == .oldest ? left.date < right.date : left.date > right.date
+            }
+            return left.id.uuidString < right.id.uuidString
         }
     }
 
@@ -37,34 +60,51 @@ struct WallpaperSidebar: View {
         VStack(spacing: 8) {
             HStack {
                 TextField("Search", text: $search).textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(kind == .history ? "Search history" : "Search library")
                 Menu {
                     Picker("Generator", selection: $generator) {
                         Text("All Generators").tag("")
-                        ForEach(WallpaperGeneration.generators, id: \.id) { Text(WallpaperGeneration.name(for: $0.id)).tag($0.id) }
+                        ForEach(WallpaperGeneration.definitions, id: \.id) { Text($0.name).tag($0.id) }
                     }
                     Picker("Shape", selection: $shape) {
                         Text("All Shapes").tag("")
                         ForEach(GradientShape.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0.rawValue) }
                     }
                     Picker("Sort", selection: $sort) {
-                        Text("Newest First").tag("Newest First")
-                        Text("Oldest First").tag("Oldest First")
-                        Text("Name").tag("Name")
+                        ForEach(SortOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
-                .menuStyle(.borderlessButton).fixedSize().help("Filter and sort")
+                    if hasFilters {
+                        Divider()
+                        Button("Clear Filters") { clearFilters() }
+                    }
+                } label: { Image(systemName: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help("Filter and sort")
+                .accessibilityLabel("Filter and sort wallpapers")
             }.padding(.horizontal, 8)
+
             if let error {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding()
+                Button("Try Again") { Task { await reload() } }
+                Spacer()
+            } else if isLoading {
+                ProgressView().accessibilityLabel("Loading wallpapers")
+                Spacer()
             } else if items.isEmpty {
-                Text(search.isEmpty ? "No wallpapers" : "No matches").font(.caption).foregroundStyle(.secondary).padding()
+                VStack(spacing: 8) {
+                    Text(hasFilters ? "No matching wallpapers" : (kind == .history ? "No generation history yet" : "No saved wallpapers yet"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if hasFilters { Button("Clear Filters") { clearFilters() } }
+                }.padding()
                 Spacer()
             } else {
                 List(items) { item in
                     Button { onOpen(item.composition) } label: {
                         HStack(spacing: 8) {
                             GradientPreview(composition: item.composition, isEditing: false, viewport: item.composition.exportSize, isThumbnail: true)
-                                .frame(width: 46, height: 34).clipShape(RoundedRectangle(cornerRadius: 4)).accessibilityHidden(true)
+                                .aspectRatio(item.composition.exportSize.aspect, contentMode: .fit)
+                                .frame(width: 46, height: 34)
+                                .clipShape(RoundedRectangle(cornerRadius: 4)).accessibilityHidden(true)
                             VStack(alignment: .leading) {
                                 Text(item.name).lineLimit(1)
                                 Text(item.date.formatted(date: .abbreviated, time: .omitted)).font(.caption2).foregroundStyle(.secondary)
@@ -75,8 +115,18 @@ struct WallpaperSidebar: View {
             }
         }
         .task(id: kind == .history) { await reload() }
-        .onReceive(NotificationCenter.default.publisher(for: .wallpaperLibraryChanged)) { _ in Task { await reload() } }
-        .onReceive(NotificationCenter.default.publisher(for: .wallpaperHistoryChanged)) { _ in Task { await reload() } }
+        .onReceive(NotificationCenter.default.publisher(for: .wallpaperLibraryChanged)) { _ in
+            if kind == .library { Task { await reload() } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .wallpaperHistoryChanged)) { _ in
+            if kind == .history { Task { await reload() } }
+        }
+    }
+
+    private func clearFilters() {
+        search = ""
+        generator = ""
+        shape = ""
     }
 
     private func reload() async {
@@ -85,5 +135,6 @@ struct WallpaperSidebar: View {
             else { library = try await WallpaperLibrary.shared.entries() }
             error = nil
         } catch { self.error = error.localizedDescription }
+        isLoading = false
     }
 }

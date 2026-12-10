@@ -5,8 +5,8 @@ cd -- "$(dirname -- "$0")/.."
 app="${1:?Usage: bash scripts/package-preview.sh /path/to/Wallpr.app [vX.Y.Z]}"
 if [[ "$app" != /* ]]; then app="$PWD/$app"; fi
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "Expected a three-part app version, got $version" >&2
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "Expected a two- or three-part app version, got $version" >&2
     exit 1
 fi
 if [[ "${2:-v$version}" != "v$version" ]]; then

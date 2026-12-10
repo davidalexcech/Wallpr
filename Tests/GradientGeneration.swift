@@ -32,15 +32,16 @@ enum GradientGeneration {
             shapes.insert(wallpaper.geometry.shape)
             try check(stops.first?.position == 0 && stops.last?.position == 1, "Ramp endpoints")
             for (start, end) in zip(stops, stops.dropFirst()) {
-                try check(end.position - start.position >= 0.139, "Stops must stay separated at seed \(seed)")
+                try check(end.position - start.position >= 0.12, "Stops must stay separated at seed \(seed)")
                 try check(start.color != end.color, "Adjacent stops must show different colors")
             }
         }
-        try check(counts == [2, 3, 4, 5], "Random stop counts")
+        try check(counts == [2, 3, 4, 5, 6, 7], "Random stop counts")
         try check(shapes == Set(GradientShape.allCases), "Random shape coverage")
 
         try checkSquareCanvasAndGradients()
         try checkWaveStyles()
+        try checkInkAndCaustics()
         try checkContourTerrain()
         try checkContourSymmetryAndBands()
         try checkNonGradientGeometryIndependence()
@@ -101,6 +102,60 @@ enum GradientGeneration {
             }
         }
         try check(found.count == stops.count, "Layered waves use every editable color")
+    }
+
+    private static func checkInkAndCaustics() throws {
+        let stops = [0xE02020, 0x30D040, 0x2040E0, 0xE0D020].enumerated().map {
+            GradientStop(id: $0.offset, color: GradientColor(hex: UInt32($0.element)), position: Double($0.offset) / 3)
+        }
+        let wallpaper = GradientWallpaper(seed: 719, stops: stops,
+            geometry: .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5)))
+        for id in [WallpaperGeneration.liquidInkID, WallpaperGeneration.causticsID] {
+            let low = try pixels(in: GradientRenderer.image(for: wallpaper, width: 256, height: 256,
+                adjustments: WallpaperAdjustments(complexity: 0), generatorID: id))
+            let high = try pixels(in: GradientRenderer.image(for: wallpaper, width: 256, height: 256,
+                adjustments: WallpaperAdjustments(complexity: 100), generatorID: id))
+            func variation(_ data: Data) -> Int {
+                var total = 0
+                for y in 0..<256 {
+                    for x in 1..<256 {
+                        let offset = (y * 256 + x) * 4
+                        total += abs(Int(data[offset]) - Int(data[offset - 4]))
+                    }
+                }
+                return total
+            }
+            try check(variation(high) > variation(low) * 2, "\(id) complexity spans a substantial detail range")
+        }
+        let styles = try WaveStyle.allCases.map { style in
+            try pixels(in: GradientRenderer.image(for: wallpaper, width: 256, height: 256,
+                adjustments: WallpaperAdjustments(complexity: 45), generatorID: WallpaperGeneration.causticsID, waveStyle: style))
+        }
+        try check(styles[0] != styles[1] && styles[1] != styles[2], "Caustics styles produce distinct artwork")
+        let sourceColors = stops.map { [Int(($0.color.red * 255).rounded()), Int(($0.color.green * 255).rounded()), Int(($0.color.blue * 255).rounded())] }
+        var found: Set<Int> = []
+        for offset in stride(from: 0, to: styles[2].count, by: 4) {
+            for (index, color) in sourceColors.enumerated() where (0..<3).allSatisfy({ abs(Int(styles[2][offset + $0]) - color[$0]) <= 1 }) {
+                found.insert(index)
+            }
+        }
+        try check(found.count == stops.count, "Layered caustics use every editable color")
+        let symmetric = try pixels(in: GradientRenderer.image(for: wallpaper, width: 128, height: 128,
+            adjustments: WallpaperAdjustments(complexity: 45, symmetry: 100), generatorID: WallpaperGeneration.causticsID))
+        for y in 0..<128 {
+            for x in 0..<128 {
+                let a = (y * 128 + x) * 4, b = (y * 128 + 127 - x) * 4
+                try check((0..<3).allSatisfy { abs(Int(symmetric[a + $0]) - Int(symmetric[b + $0])) <= 1 },
+                          "Maximum caustics symmetry reflects the field")
+            }
+        }
+        let spectrum = GradientRenderer.hypernovaStops(seed: 719)
+        try check(spectrum == GradientRenderer.hypernovaStops(seed: 719) && spectrum != GradientRenderer.hypernovaStops(seed: 720),
+                  "Hypernova spectrum is seeded and varied")
+        for channel in [\GradientColor.red, \GradientColor.green, \GradientColor.blue] {
+            let values = spectrum.map { $0.color[keyPath: channel] }
+            try check((values.max() ?? 0) - (values.min() ?? 1) > 0.5, "Hypernova covers a broad color spectrum")
+        }
     }
 
     private static func checkContourTerrain() throws {

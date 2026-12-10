@@ -3,11 +3,14 @@ import SwiftUI
 
 struct GradientColors: View {
     @ObservedObject var editor: WallpaperEditor
+    @Binding var previewPalette: [GradientStop]?
     @Environment(\.undoManager) private var undo
 
     @State private var selectedID: GradientStop.ID?
     @State private var showsPalettes = false
     @State private var paletteSearch = ""
+    @State private var paletteCount = 0
+    @State private var hoveredPalette: Int?
     @State private var dragStart: GradientStop?
     @GestureState private var dragging = false
     @FocusState private var focusedID: GradientStop.ID?
@@ -39,6 +42,7 @@ struct GradientColors: View {
                 Spacer()
                 Button("Palettes", systemImage: "swatchpalette") { showsPalettes.toggle() }
                     .accessibilityValue(showsPalettes ? "Expanded" : "Collapsed")
+                    .popover(isPresented: $showsPalettes, arrowEdge: .trailing) { palettes }
             }
             .buttonStyle(.borderless)
             if let selected {
@@ -61,9 +65,12 @@ struct GradientColors: View {
                 editor.change("Distribute Colors", undo: undo) { $0.gradient.distributeStops() }
             }
             .help("Space the colors evenly across the gradient")
-            if showsPalettes { palettes }
         }
         .padding(14)
+        .onChange(of: showsPalettes) { _, shown in if !shown { previewPalette = nil; hoveredPalette = nil } }
+        .onChange(of: paletteSearch) { _, _ in previewPalette = nil; hoveredPalette = nil }
+        .onChange(of: paletteCount) { _, _ in previewPalette = nil; hoveredPalette = nil }
+        .onDisappear { previewPalette = nil; hoveredPalette = nil }
         .onChange(of: focusedID) { _, id in
             if let id { selectedID = id }
         }
@@ -150,38 +157,68 @@ struct GradientColors: View {
 
     private var palettes: some View {
         let query = paletteSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = GradientPalette.starter.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
-        return VStack(spacing: 6) {
-            TextField("Search palettes", text: $paletteSearch)
-                .textFieldStyle(.roundedBorder)
+        let matches = GradientPalette.starter.filter { palette in
+            (query.isEmpty || palette.name.localizedCaseInsensitiveContains(query)) &&
+            (paletteCount == 0 || (paletteCount == 5 ? palette.colors.count >= 5 : palette.colors.count == paletteCount))
+        }
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("Color Palettes").font(.title3.weight(.semibold))
+            HStack {
+                TextField("Search palettes", text: $paletteSearch)
+                    .textFieldStyle(.roundedBorder)
+                Picker("Colors", selection: $paletteCount) {
+                    Text("All colors").tag(0)
+                    Text("2 colors").tag(2)
+                    Text("3 colors").tag(3)
+                    Text("4 colors").tag(4)
+                    Text("5+ colors").tag(5)
+                }.frame(width: 120)
+            }
             if matches.isEmpty {
                 Text("No matching palettes")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(spacing: 3) {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                         ForEach(matches) { palette in
                             Button {
+                                previewPalette = nil
                                 editor.change("Apply \(palette.name)", undo: undo) { $0.gradient.stops = palette.stops() }
                                 selectedID = nil
                                 showsPalettes = false
                             } label: {
-                                HStack(spacing: 9) {
-                                    GradientSwatch(stops: palette.stops()).frame(width: 52, height: 16)
-                                    Text(palette.name)
-                                    Spacer()
+                                VStack(alignment: .leading, spacing: 7) {
+                                    GradientSwatch(stops: palette.stops()).frame(height: 34)
+                                    HStack {
+                                        Text(palette.name).lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Text("\(palette.colors.count)").foregroundStyle(.secondary)
+                                    }.font(.callout)
                                 }
-                                .padding(3)
-                                .contentShape(Rectangle())
+                                .padding(9)
+                                .background(hoveredPalette == palette.id ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                                .contentShape(RoundedRectangle(cornerRadius: 8))
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(palette.name), \(palette.colors.count) colors")
+                            .help("Preview \(palette.name); click to apply")
+                            .onHover { hovering in
+                                if hovering {
+                                    hoveredPalette = palette.id
+                                    previewPalette = palette.stops()
+                                } else if hoveredPalette == palette.id {
+                                    hoveredPalette = nil
+                                    previewPalette = nil
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        .frame(height: 204)
+        .padding(18)
+        .frame(width: 470, height: 520)
     }
 
     private func color(for stop: GradientStop) -> Binding<Color> {

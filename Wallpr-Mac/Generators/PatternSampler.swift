@@ -19,6 +19,7 @@ struct PatternContext {
     let waveStyle: WaveStyle
     let contourStyle: ContourStyle
     let prismStyle: PrismStyle
+    let magneticStyle: MagneticStyle
     let prismOffset: Double
     let causticsFrequency: Double
     let causticsDistortion: Double

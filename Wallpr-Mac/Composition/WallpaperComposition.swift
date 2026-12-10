@@ -22,6 +22,11 @@ enum WaveStyle: String, CaseIterable, Codable, Sendable {
     }
 }
 
+enum MagneticStyle: String, CaseIterable, Codable, Sendable {
+    case filaments, ribbons, contours, glow
+    var title: String { rawValue.capitalized }
+}
+
 enum ContourStyle: String, CaseIterable, Codable, Sendable {
     case flowing
     case layered = "bands"
@@ -51,6 +56,7 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
     var waveStyle: WaveStyle
     var contourStyle: ContourStyle
     var prismStyle: PrismStyle = .waves
+    var magneticStyle: MagneticStyle = .filaments
     var brushStrokes: [BrushStroke]
     var objects: [WallpaperObject]?
 
@@ -89,6 +95,7 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         waveStyle = try values.decodeIfPresent(WaveStyle.self, forKey: .waveStyle) ?? .flowing
         contourStyle = try values.decodeIfPresent(ContourStyle.self, forKey: .contourStyle) ?? .flowing
         prismStyle = try values.decodeIfPresent(PrismStyle.self, forKey: .prismStyle) ?? .waves
+        magneticStyle = try values.decodeIfPresent(MagneticStyle.self, forKey: .magneticStyle) ?? .filaments
         brushStrokes = try values.decodeIfPresent([BrushStroke].self, forKey: .brushStrokes) ?? []
         let decodedObjects = try values.decodeIfPresent([WallpaperObject].self, forKey: .objects)
         objects = generatorID == WallpaperGeneration.prismsID ? nil : decodedObjects?.filter { $0.kind != .removedPrism }
@@ -126,8 +133,10 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
             for index in 0..<count {
                 guard let object = objects?[index] else { continue }
                 if object.kind == .glassArc {
-                    let shift = (Double(object.variant) - 1.5) * 0.22 * -0.6 * delta / WallpaperCanvas.aspect
-                    objects?[index].center.x = (-2...3).clamping(object.center.x + shift)
+                    let before = Self.glassCenter(index: object.variant, seed: gradient.seed, symmetry: adjustments.symmetry)
+                    let after = Self.glassCenter(index: object.variant, seed: gradient.seed, symmetry: value)
+                    objects?[index].center.x = (-2...3).clamping(object.center.x + after.x - before.x)
+                    objects?[index].center.y = (-2...3).clamping(object.center.y + after.y - before.y)
                 } else if object.kind == .magneticPole {
                     let sign = object.variant % 2 == 0 ? 1.0 : -1.0
                     objects?[index].center.y = (-2...3).clamping(object.center.y - sign * delta * 0.18 * sin(phase))
@@ -135,6 +144,14 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
             }
         }
         adjustments.symmetry = value
+    }
+
+    static func glassCenter(index: Int, seed: UInt64, symmetry: Double) -> GradientPoint {
+        let i = Double(index), spread = 1 - symmetry / 100
+        let phase = Double(seed % 10_000) / 10_000 * 2 * Double.pi
+        let x = (i - 4.5) * 0.105 + spread * 0.23 * sin(phase * 1.3 + i * 2.4)
+        let y = (i - 4.5) * 0.035 + spread * 0.20 * cos(phase * 0.8 + i * 1.7)
+        return GradientPoint(x: 0.5 + x / WallpaperCanvas.aspect, y: 0.5 + y)
     }
 
     mutating func setPrismStyle(_ style: PrismStyle) {
@@ -160,7 +177,7 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
 }
 
 enum WallpaperObjectKind: String, Codable, Sendable {
-    case glassArc, planet, earth, aurora, magneticPole, removedPrism
+    case glassArc, planet, earth, aurora, magneticPole, paperLayer, removedPrism
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -176,6 +193,7 @@ enum WallpaperObjectKind: String, Codable, Sendable {
         case .earth: "Earth"
         case .aurora: "Aurora Curtain"
         case .magneticPole: "Magnetic Pole"
+        case .paperLayer: "Paper Layer"
         case .removedPrism: "Removed Prism Object"
         }
     }
@@ -218,13 +236,20 @@ struct WallpaperObject: Identifiable, Codable, Equatable, Sendable {
             }
         }
         if generator == WallpaperGeneration.glassArcsID {
-            return (0..<4).map { index in
+            return (0..<10).map { index in
                 let i = Double(index)
-                let x = (i - 1.5) * 0.22 * (1 - 0.6 * symmetry / 100) + 0.1 * sin(phase + i)
-                let y = (i - 1.5) * 0.09
-                var item = WallpaperObject(kind: .glassArc, center: GradientPoint(x: 0.5 + x / WallpaperCanvas.aspect, y: 0.5 + y),
-                                           radius: 0.27 + i * 0.055, variant: index)
+                let center = WallpaperComposition.glassCenter(index: index, seed: seed, symmetry: symmetry)
+                var item = WallpaperObject(kind: .glassArc, center: center,
+                                           radius: 0.22 + i * 0.035, variant: index)
                 item.id = stableID(seed: seed, namespace: 1, index: index)
+                return item
+            }
+        }
+        if generator == WallpaperGeneration.layeredPaperID {
+            return (0..<14).map { index in
+                var item = WallpaperObject(kind: .paperLayer,
+                    center: GradientPoint(x: 0.5, y: 0.035 + Double(index) * 0.0715), radius: 0.32, variant: index)
+                item.id = stableID(seed: seed, namespace: 6, index: index)
                 return item
             }
         }

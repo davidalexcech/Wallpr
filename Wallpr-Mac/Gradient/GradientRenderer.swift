@@ -21,7 +21,8 @@ enum GradientRenderer {
                       viewport: WallpaperSize? = nil, generatorID: String = GradientGenerator.id,
                       warp: ArtworkWarp = ArtworkWarp(), extraWarps: [ArtworkWarp] = [],
                       waveStyle: WaveStyle = .flowing, contourStyle: ContourStyle = .flowing,
-                      brushStrokes: [BrushStroke] = [], objects: [WallpaperObject]? = nil, prismStyle: PrismStyle = .waves) throws -> CGImage {
+                      brushStrokes: [BrushStroke] = [], objects: [WallpaperObject]? = nil, prismStyle: PrismStyle = .waves,
+                      magneticStyle: MagneticStyle = .filaments) throws -> CGImage {
         let viewport = viewport ?? WallpaperSize(width: width, height: height)
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: 4)
         let (byteCount, imageOverflow) = rowBytes.multipliedReportingOverflow(by: height)
@@ -30,20 +31,27 @@ enum GradientRenderer {
         }
 
         let grain = adjustments.grain * 0.28
-        let spectrum: [UInt32] = prismStyle == .hypernova ?
-            [0x06031B, 0x11107C, 0x046BFF, 0x00DBFF, 0x19108A, 0x6E00CC, 0xEC00D4, 0xFF7135, 0xF9D56B] :
-            [0xE64360, 0xFFA84B, 0xF9E67D, 0x65DAAF, 0x52B9F2, 0x9C80E9, 0xE64360]
-        let prismStops = spectrum.enumerated().map {
-            GradientStop(id: $0.offset, color: GradientColor(hex: UInt32($0.element)), position: Double($0.offset) / Double(spectrum.count - 1))
+        let stops: [GradientStop]
+        if generatorID == WallpaperGeneration.prismsID {
+            let spectrum: [UInt32] = [0xE64360, 0xFFA84B, 0xF9E67D, 0x65DAAF, 0x52B9F2, 0x9C80E9, 0xE64360]
+            stops = prismStyle == .hypernova ? hypernovaStops(seed: wallpaper.seed) : spectrum.enumerated().map {
+                GradientStop(id: $0.offset, color: GradientColor(hex: $0.element), position: Double($0.offset) / Double(spectrum.count - 1))
+            }
+        } else {
+            stops = wallpaper.stops
         }
-        let gradient = GradientRamp(stops: generatorID == WallpaperGeneration.prismsID ? prismStops : wallpaper.stops, smoothEnds: generatorID == GradientGenerator.id && wallpaper.geometry.shape == .angular)
+        let gradient = GradientRamp(stops: stops, smoothEnds: generatorID == GradientGenerator.id && wallpaper.geometry.shape == .angular)
         let colors = (0...4096).map { gradient.color(at: Double($0) / 4096) }
-        let luminances = colors.map { $0.red * 0.2126 + $0.green * 0.7152 + $0.blue * 0.0722 }
         let shift: Double
-        switch adjustments.tone {
-        case .light: shift = (1 - (luminances.max() ?? 1)) * 0.20
-        case .dark: shift = -(luminances.min() ?? 0) * 0.20
-        default: shift = 0
+        if let tone = adjustments.tone, tone != .default {
+            let luminances = colors.map { $0.red * 0.2126 + $0.green * 0.7152 + $0.blue * 0.0722 }
+            switch tone {
+            case .light: shift = (1 - (luminances.max() ?? 1)) * 0.20
+            case .dark: shift = -(luminances.min() ?? 0) * 0.20
+            default: shift = 0
+            }
+        } else {
+            shift = 0
         }
         let ramp = colors.map { color in
             let toned = adjustments.tone.map { tonalColor(color, tone: $0, shift: shift) } ?? color
@@ -68,7 +76,15 @@ enum GradientRenderer {
         let complexity = adjustments.complexity / 100
         let symmetry = adjustments.symmetry / 100
         let sampler = WallpaperGeneration.pattern(for: generatorID)
-        let visibleObjects = objects.map { $0.filter(\.isVisible) }
+        let resolvedObjects: [WallpaperObject]?
+        if let objects {
+            resolvedObjects = objects
+        } else if generatorID == WallpaperGeneration.glassArcsID || generatorID == WallpaperGeneration.layeredPaperID {
+            resolvedObjects = WallpaperObject.generated(for: generatorID, seed: wallpaper.seed, symmetry: adjustments.symmetry)
+        } else {
+            resolvedObjects = nil
+        }
+        let visibleObjects = resolvedObjects.map { $0.filter(\.isVisible) }
         let pairedAurora: Bool
         if let items = visibleObjects, items.count == 2, items[0].kind == .aurora, items[1].kind == .aurora {
             pairedAurora = items[0].variant == 0 && items[1].variant == 1 &&
@@ -80,9 +96,9 @@ enum GradientRenderer {
         let patternContext = PatternContext(wallpaper: wallpaper, phase: phase, complexity: complexity,
                                             symmetry: symmetry, stepX: stepX, stepY: stepY,
                                             canvasWidth: canvasWidth, canvasHeight: canvasHeight,
-                                            waveStyle: waveStyle, contourStyle: contourStyle, prismStyle: prismStyle,
-                                            prismOffset: 0.12 * sin(phase), causticsFrequency: 5 + 7 * complexity,
-                                            causticsDistortion: 1.4 * (1 - 0.7 * symmetry),
+                                            waveStyle: waveStyle, contourStyle: contourStyle, prismStyle: prismStyle, magneticStyle: magneticStyle,
+                                            prismOffset: 0.12 * sin(phase), causticsFrequency: 3 + 19 * complexity,
+                                            causticsDistortion: 2.2 * (1 - symmetry),
                                             objects: visibleObjects.map { $0.map(PatternObject.init) },
                                             pairedAurora: pairedAurora)
         let bends = ([warp] + extraWarps).filter { $0.dx != 0 || $0.dy != 0 }
@@ -319,6 +335,32 @@ enum GradientRenderer {
                 let weight = distanceSquared / (distanceSquared + focusSquared)
                 return 0.5 + (progress - 0.5) * weight
             }
+        }
+    }
+
+    /// Rotate and gently vary a full spectrum per seed, without depending on the editable palette.
+    static func hypernovaStops(seed: UInt64) -> [GradientStop] {
+        var random = SeededRandom(state: seed ^ 0xD6E8FEB86659FD93)
+        let rotation = random.value(in: 0...1)
+        return (0...10).map { index in
+            let hue = (rotation + Double(index) / 10 + random.value(in: -0.025...0.025)).truncatingRemainder(dividingBy: 1)
+            let h = (hue < 0 ? hue + 1 : hue) * 6
+            let saturation = random.value(in: 0.78...1)
+            let brightness = random.value(in: 0.72...1)
+            let chroma = brightness * saturation
+            let secondary = chroma * (1 - abs(h.truncatingRemainder(dividingBy: 2) - 1))
+            let base = brightness - chroma
+            let rgb: (Double, Double, Double)
+            switch Int(h) {
+            case 0: rgb = (chroma, secondary, 0)
+            case 1: rgb = (secondary, chroma, 0)
+            case 2: rgb = (0, chroma, secondary)
+            case 3: rgb = (0, secondary, chroma)
+            case 4: rgb = (secondary, 0, chroma)
+            default: rgb = (chroma, 0, secondary)
+            }
+            return GradientStop(id: index, color: GradientColor(red: rgb.0 + base, green: rgb.1 + base, blue: rgb.2 + base),
+                                position: Double(index) / 10)
         }
     }
 

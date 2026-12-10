@@ -20,6 +20,7 @@ enum WallpaperExportChecks {
         try checkGeneratorExports(wallpaper, directory: directory)
         try checkWaveStyleExports(wallpaper, directory: directory)
         try checkContourStyleExports(wallpaper, directory: directory)
+        try checkEditableGeneratorExports(wallpaper, directory: directory)
         try await checkCancellation(wallpaper, directory: directory)
         var blurred = wallpaper
         blurred.adjustments.blur = 20
@@ -76,6 +77,27 @@ enum WallpaperExportChecks {
                 viewport: size, generatorID: design.generatorID, contourStyle: style)
             try check(pixel(exported, fractionX: 0.37, fractionY: 0.62) == pixel(rendered, fractionX: 0.37, fractionY: 0.62),
                       "\(style.title) contour export matches the renderer")
+        }
+    }
+
+    private static func checkEditableGeneratorExports(_ composition: WallpaperComposition, directory: URL) throws {
+        let size = WallpaperSize(width: 160, height: 100)
+        for id in [WallpaperGeneration.layeredPaperID, WallpaperGeneration.magneticFieldsID] {
+            var design = composition
+            design.generatorID = id
+            design.objects = WallpaperObject.generated(for: id, seed: design.gradient.seed, symmetry: 0)
+            design.magneticStyle = id == WallpaperGeneration.magneticFieldsID ? .glow : .filaments
+            design.objects?[0].center.x += 0.1
+            let url = directory.appending(path: "editable-\(id).png")
+            try WallpaperExporter.write(WallpaperExportRequest(composition: design, size: size, format: .png),
+                                        to: WallpaperExportDestination(url: url))
+            let exported = try load(url, size: size, format: .png)
+            let rendered = try GradientRenderer.image(for: design.gradient, width: size.width, height: size.height,
+                viewport: size, generatorID: id, objects: design.objects, magneticStyle: design.magneticStyle)
+            for point in [(0.23, 0.31), (0.50, 0.50), (0.76, 0.72)] {
+                try check(pixel(exported, fractionX: point.0, fractionY: point.1) == pixel(rendered, fractionX: point.0, fractionY: point.1),
+                          "Editable \(id) export matches its rendered style and objects")
+            }
         }
     }
 

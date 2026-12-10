@@ -15,6 +15,7 @@ enum WallpaperEditing {
         try checkAurora(composition)
         try checkPrism(composition)
         try await checkObjects(composition)
+        try await checkNewGeneratorFeatures(composition)
         print("Passed stop and palette editing, framing, adjustments, grouped undo, and library round trip")
     }
 
@@ -510,6 +511,14 @@ enum WallpaperEditing {
                   "Wave styles use version 10 and survive draft restoration")
         let regeneratedWaves = try require(WallpaperGeneration.result(of: .newWallpaper, from: styledWaves, seed: 33))
         try check(regeneratedWaves.waveStyle == .layered, "New Wallpaper preserves the selected wave style")
+        var styledCaustics = styledWaves
+        styledCaustics.generatorID = WallpaperGeneration.causticsID
+        try await library.saveActive(styledCaustics)
+        let causticsArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: draftFile)) as? [String: Any])
+        let restoredCaustics = try await library.active()
+        let regeneratedCaustics = try require(WallpaperGeneration.result(of: .newWallpaper, from: styledCaustics, seed: 33))
+        try check(causticsArchive["version"] as? Int == 15 && restoredCaustics == styledCaustics && regeneratedCaustics.waveStyle == .layered,
+                  "Caustics styles survive saving and regeneration with a protected archive version")
         var oldWaveJSON = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(styledWaves)) as? [String: Any])
         oldWaveJSON.removeValue(forKey: "waveStyle")
         let oldWave = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: oldWaveJSON))
@@ -541,20 +550,20 @@ enum WallpaperEditing {
         let restoredOldLayer = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: legacyEncoded))
         try check(restoredOldLayer.contourStyle == .legacyLayered, "Previously saved layered contours open as legacy")
 
-        let futureArchive = Data(#"{"version":15}"#.utf8)
+        let futureArchive = Data(#"{"version":17}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.save(composition, named: "Future")
             throw Failure(description: "An unsupported library version was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
         do {
             _ = try await library.duplicate(original.id)
             throw Failure(description: "An unsupported library version was duplicated")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
         do {
             _ = try await library.delete(UUID())
             throw Failure(description: "An unsupported library version was modified")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected save leaves the library file intact")
     }
 
@@ -585,12 +594,12 @@ enum WallpaperEditing {
 
         await reopenedDrafts.flush()
         let file = directory.appending(path: "active-wallpaper.json")
-        let futureArchive = Data(#"{"version":15}"#.utf8)
+        let futureArchive = Data(#"{"version":17}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.saveActive(edited)
             throw Failure(description: "An unsupported active wallpaper was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
         try check(Data(contentsOf: file) == futureArchive, "A new draft leaves an unsupported saved draft intact")
     }
 
@@ -617,12 +626,12 @@ enum WallpaperEditing {
                   "History identifies each generation action")
         try check(Set(history.map(\.id)).count == history.count, "History entries have unique identities")
         let file = directory.appending(path: "generation-history.json")
-        let futureArchive = Data(#"{"version":15}"#.utf8)
+        let futureArchive = Data(#"{"version":17}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.recordGeneration(composition, action: "New Wallpaper")
             throw Failure(description: "An unsupported history was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(15) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(17) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected generation leaves newer history intact")
     }
 
@@ -737,6 +746,68 @@ enum WallpaperEditing {
         }
         let archive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appending(path: "wallpaper-library.json"))) as? [String: Any])
         try check(archive["version"] as? Int == 14, "Object layers use a protected archive version")
+    }
+
+    private static func checkNewGeneratorFeatures(_ composition: WallpaperComposition) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = WallpaperLibrary(directory: directory)
+        let paper = try require(WallpaperGeneration.switching(composition, to: WallpaperGeneration.layeredPaperID, seed: 319))
+        let sheets = try require(paper.objects)
+        try check(sheets.count == 14 && sheets.allSatisfy { $0.kind == .paperLayer }, "Paper generates editable sheets")
+        func render(_ design: WallpaperComposition) throws -> Data {
+            let image = try GradientRenderer.image(for: design.gradient, width: 160, height: 160,
+                adjustments: design.adjustments, generatorID: design.generatorID, objects: design.objects,
+                magneticStyle: design.magneticStyle)
+            return try require(image.dataProvider?.data) as Data
+        }
+        let original = try render(paper)
+        var detailedPaper = paper
+        detailedPaper.adjustments.complexity = 100
+        detailedPaper.adjustments.symmetry = 100
+        var simplePaper = detailedPaper
+        simplePaper.adjustments.complexity = 0
+        try check(try render(simplePaper) != render(detailedPaper), "Paper complexity remains effective at maximum symmetry")
+        var movedPaper = paper
+        movedPaper.objects?[6].center.y += 0.06
+        movedPaper.objects?[6].rotation = 12
+        try check(try render(movedPaper) != original, "Moving a paper sheet changes its cut edge")
+        movedPaper.objects?[6].isVisible = false
+        try check(try render(movedPaper) != original, "Paper sheet visibility affects the artwork")
+        try await library.saveActive(movedPaper)
+        let paperArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appending(path: "active-wallpaper.json"))) as? [String: Any])
+        let restoredPaper = try await library.active()
+        try check(paperArchive["version"] as? Int == 16 && restoredPaper == movedPaper, "Paper layers persist in a protected archive")
+
+        var fields = try require(WallpaperGeneration.switching(composition, to: WallpaperGeneration.magneticFieldsID, seed: 321))
+        fields.objects?.append(WallpaperObject(kind: .magneticPole, center: GradientPoint(x: 0.48, y: 0.2), radius: 0.1, variant: 0))
+        fields.objects?.append(WallpaperObject(kind: .magneticPole, center: GradientPoint(x: 0.62, y: 0.8), radius: 0.1, variant: 1))
+        let allPoles = try render(fields)
+        for index in 0..<4 {
+            var hidden = fields
+            hidden.objects?[index].isVisible = false
+            try check(try render(hidden) != allPoles, "Each magnetic pole contributes to the field")
+        }
+        var renderedStyles: [Data] = []
+        for style in MagneticStyle.allCases {
+            fields.magneticStyle = style
+            let bytes = try render(fields)
+            try check(!renderedStyles.contains(bytes), "Magnetic styles render distinctly")
+            renderedStyles.append(bytes)
+        }
+        try await library.saveActive(fields)
+        let fieldArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appending(path: "active-wallpaper.json"))) as? [String: Any])
+        let restoredFields = try await library.active()
+        let regenerated = try require(WallpaperGeneration.result(of: .newWallpaper, from: fields, seed: 322))
+        try check(fieldArchive["version"] as? Int == 16 && restoredFields == fields && regenerated.magneticStyle == fields.magneticStyle,
+                  "Magnetic styles survive saving and regeneration")
+        var oldFields = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(fields)) as? [String: Any])
+        oldFields.removeValue(forKey: "magneticStyle")
+        let decodedFields = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: oldFields))
+        try check(decodedFields.magneticStyle == .filaments, "Older compositions default to filament fields")
+        let palettes = GradientPalette.starter
+        try check(Set(palettes.map(\.id)).count == palettes.count && palettes.contains { $0.name == "Rainbow" && $0.colors.count >= 7 },
+                  "Palette catalog has unique identifiers and a multi-color rainbow")
     }
 
     private static func checkPrism(_ composition: WallpaperComposition) throws {

@@ -16,18 +16,23 @@ enum PrismsPattern {
         }
     }
 
-    private static func hypernova(x: Double, y: Double, phase: Double, detail: Double, symmetry: Double) -> PatternSample {
+    static func hypernova(x: Double, y: Double, phase: Double, detail: Double, symmetry: Double, ink: Bool = false) -> PatternSample {
         let warp = 1 - 0.65 * symmetry
         var u = x * 2.8, v = y * 2.8
         for i in 0..<4 {
             let f = Double(i)
-            let nextU = u + warp * (0.45 + detail * 0.18) * sin(v * (1.8 + f * 0.25) + phase + f)
-            let nextV = v + warp * (0.45 + detail * 0.18) * sin(u * (2.1 + f * 0.20) - phase * 0.7 - f)
+            let strength = ink ? 0.38 + 0.14 * min(detail, 1) : 0.45 + detail * 0.18
+            let nextU = u + warp * strength * sin(v * (1.8 + f * 0.25) + phase + f)
+            let nextV = v + warp * strength * sin(u * (2.1 + f * 0.20) - phase * 0.7 - f)
             u = nextU
             v = nextV
         }
         let flow = u * 0.70 + v * 0.52 + 0.32 * sin(u * 2.4 - v * 1.3 + phase)
         let ribbons = sin(flow * (3.3 + detail * 3.5) + phase)
+        if ink {
+            // Sharper pigment boundaries retain the same warped ribbon structure.
+            return PatternSample(value: 0.5 + 0.5 * tanh(ribbons * 1.8) / tanh(1.8))
+        }
         let contour = abs(sin(flow * (8 + 6 * detail) - phase))
         return PatternSample(value: 0.50 + 0.46 * ribbons + 0.09 * sin(v * 2.5 + phase),
                              highlight: pow(max(0, 1 - contour), 14) * 0.16, shadow: 0.10 + 0.18 * pow(contour, 4))

@@ -1,10 +1,19 @@
 # Changelog
 
+## [1.4](docs/releases/v1.4.md) — Draft
+
+- Refine Liquid Ink, Light Caustics, Liquid Metal, Layered Paper, Magnetic Fields, Glass Arcs, and Hypernova; expand editable layers and generator styles.
+- Expand the palette browser and improve history and library filtering, thumbnail reuse, and synchronization.
+- Reduce unnecessary preview and renderer setup work. Blur continues to use Metal when available.
+
 ## [1.3.0](docs/releases/v1.3.0.md) — Draft
 
 - Add persistent generation history and sidebar History and Library tabs with search and filtering.
 - Add editable Bend Brush strokes, object layers for supported generators, and separate Appearance and Shape & Edit inspectors.
 - Refine Aurora and Prism rendering; Prism offers Waves and Hypernova. Remove Orbits and the experimental Crystals and Blobs styles.
+- Take Liquid Ink and Light Caustics out of Beta. Give Liquid Ink sharper, palette-colored ribbons and a wider complexity range; expand Caustics complexity and symmetry and add Flowing, Soft, and Layered styles. Vary Hypernova's broad spectrum by seed.
+- Refine Liquid Metal, Layered Paper, Magnetic Fields, and Glass Arcs and remove their Beta labels. Paper sheets are editable, magnetic poles participate in a continuous field with four styles, and Glass Arcs has more detail and variation.
+- Expand the palette browser with larger swatches, color-count filters, canvas previews on hover, and new palettes including a seven-color rainbow.
 - Preserve the selected palette with Default tone, soften Light and Dark, and use Metal-backed blur when available.
 - Add library file reveal and backup, and refresh the generator catalog and documentation.
 

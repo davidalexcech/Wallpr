@@ -14,6 +14,19 @@ struct EditorCanvas: View {
     @State private var brushRadius = 0.1
     @State private var inspectorTab = InspectorTab.appearance
     @State private var selectedObject: UUID?
+    @State private var previewPalette: [GradientStop]?
+
+    private var displayedComposition: WallpaperComposition {
+        var composition = editor.composition
+        if let previewPalette { composition.gradient.stops = previewPalette }
+        return composition
+    }
+
+    private var showsAppearancePicker: Bool {
+        [GradientGenerator.id, WallpaperGeneration.prismsID, WallpaperGeneration.wavesID,
+         WallpaperGeneration.causticsID, WallpaperGeneration.contoursID, WallpaperGeneration.magneticFieldsID]
+            .contains(editor.composition.generatorID)
+    }
 
     private enum InspectorTab: String, CaseIterable { case appearance = "Appearance", edit = "Shape & Edit" }
 
@@ -22,7 +35,7 @@ struct EditorCanvas: View {
         GeometryReader { proxy in
             VStack(spacing: 14) {
                 if let previewDevice {
-                    DeviceShowcase(device: previewDevice, composition: editor.composition, isEditing: editor.isEditing)
+                    DeviceShowcase(device: previewDevice, composition: displayedComposition, isEditing: editor.isEditing)
                         .id(previewDevice)
                         .frame(width: max(1, proxy.size.width - 44), height: max(1, proxy.size.height - 138))
                     previewOptions(previewDevice)
@@ -64,7 +77,7 @@ struct EditorCanvas: View {
     private func board(_ size: CGSize) -> some View {
         let corner = RoundedRectangle(cornerRadius: 16)
         return ZStack {
-            GradientPreview(composition: editor.composition, isEditing: editor.isEditing)
+            GradientPreview(composition: displayedComposition, isEditing: editor.isEditing || previewPalette != nil)
                 .contentShape(Rectangle())
                 .onTapGesture { if editor.composition.generatorID == GradientGenerator.id && !showsWarp && !showsBrush && !showsArtworkEdit { showsHandles.toggle() } }
                 .help(editor.composition.generatorID == GradientGenerator.id ?
@@ -201,6 +214,7 @@ struct EditorCanvas: View {
                 }
                 .padding(16)
                     } else {
+                if showsAppearancePicker {
                 VStack(alignment: .leading, spacing: 10) {
                     if editor.composition.generatorID == GradientGenerator.id {
                         Picker("Shape", selection: shapeSelection) {
@@ -215,8 +229,8 @@ struct EditorCanvas: View {
                                 Text(style.rawValue.capitalized).tag(style)
                             }
                         }
-                    } else if editor.composition.generatorID == WallpaperGeneration.wavesID {
-                        Picker("Wave Style", selection: waveStyle) {
+                    } else if editor.composition.generatorID == WallpaperGeneration.wavesID || editor.composition.generatorID == WallpaperGeneration.causticsID {
+                        Picker(editor.composition.generatorID == WallpaperGeneration.wavesID ? "Wave Style" : "Caustics Style", selection: waveStyle) {
                             ForEach(WaveStyle.allCases, id: \.self) { style in
                                 Text(style.title).tag(style)
                             }
@@ -227,11 +241,19 @@ struct EditorCanvas: View {
                                 Text(style.title).tag(style)
                             }
                         }
+                    } else if editor.composition.generatorID == WallpaperGeneration.magneticFieldsID {
+                        Picker("Field Style", selection: Binding(
+                            get: { editor.composition.magneticStyle },
+                            set: { style in editor.change("Change Field Style", undo: undo) { $0.magneticStyle = style } }
+                        )) {
+                            ForEach(MagneticStyle.allCases, id: \.self) { style in Text(style.title).tag(style) }
+                        }
                     }
                 }.padding(16)
+                }
                 if editor.composition.generatorID != WallpaperGeneration.prismsID {
-                    Text("Colors").font(.headline).padding(.horizontal, 16).padding(.top, 16)
-                    GradientColors(editor: editor)
+                    Text("Colors").font(.headline).padding(.horizontal, 16).padding(.top, showsAppearancePicker ? 0 : 16)
+                    GradientColors(editor: editor, previewPalette: $previewPalette)
                     Divider()
                 }
                 Text("Look").font(.headline).padding(.horizontal, 16).padding(.top, 16)
@@ -291,7 +313,7 @@ struct EditorCanvas: View {
                             showsArtworkEdit = false
                             selectedObject = object.id
                         } label: {
-                            Label("\(object.kind.title) \(index + 1)", systemImage: object.kind == .glassArc ? "circle" : (object.kind == .aurora ? "sparkles" : (object.kind == .magneticPole ? "magnet" : "globe")))
+                            Label("\(object.kind.title) \(index + 1)", systemImage: object.kind == .glassArc ? "circle" : (object.kind == .paperLayer ? "square.stack" : (object.kind == .aurora ? "sparkles" : (object.kind == .magneticPole ? "magnet" : "globe"))))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 5)
                                 .contentShape(Rectangle())
@@ -349,12 +371,15 @@ struct EditorCanvas: View {
         case WallpaperGeneration.glassArcsID: kind = .glassArc
         case WallpaperGeneration.auroraID: kind = .aurora
         case WallpaperGeneration.magneticFieldsID: kind = .magneticPole
+        case WallpaperGeneration.layeredPaperID: kind = .paperLayer
         case WallpaperGeneration.earthID: kind = .earth
         default: kind = .planet
         }
-        let object = WallpaperObject(kind: kind, center: GradientPoint(x: 0.5, y: 0.5),
-                                     radius: kind == .glassArc ? 0.28 : (kind == .aurora ? 0.35 : (kind == .magneticPole ? 0.1 : 0.15)),
-                                     variant: kind == .planet ? 1 : (kind == .glassArc ? 4 : (kind == .magneticPole ? objects.count % 2 : 0)))
+        let offset = Double(objects.count - 2)
+        let center = kind == .magneticPole ? GradientPoint(x: 0.5 + 0.22 * cos(offset * 2.4), y: 0.5 + 0.22 * sin(offset * 2.4)) : GradientPoint(x: 0.5, y: 0.5)
+        let object = WallpaperObject(kind: kind, center: center,
+                                     radius: kind == .glassArc ? 0.28 : (kind == .paperLayer ? 0.32 : (kind == .aurora ? 0.35 : (kind == .magneticPole ? 0.1 : 0.15))),
+                                     variant: kind == .planet ? 1 : (kind == .paperLayer ? objects.count % 24 : (kind == .magneticPole ? objects.count % 2 : 0)))
         editor.change("Add Object", undo: undo) { $0.objects?.append(object) }
         selectedObject = object.id
         showsBrush = false

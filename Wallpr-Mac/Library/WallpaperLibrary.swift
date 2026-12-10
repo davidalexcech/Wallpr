@@ -181,7 +181,7 @@ actor WallpaperLibrary {
         }
         let decoder = JSONDecoder()
         let version = try decoder.decode(Version.self, from: data).version
-        guard (1...14).contains(version) else { throw LibraryError.unsupportedVersion(version) }
+        guard (1...16).contains(version) else { throw LibraryError.unsupportedVersion(version) }
         return try decoder.decode(type, from: data)
     }
 
@@ -193,6 +193,8 @@ actor WallpaperLibrary {
 
     private static func archiveVersion(for composition: WallpaperComposition) -> Int {
         let look = composition.adjustments
+        if composition.magneticStyle != .filaments || composition.objects?.contains(where: { $0.kind == .paperLayer }) == true { return 16 }
+        if composition.generatorID == WallpaperGeneration.causticsID && composition.waveStyle != .flowing { return 15 }
         if composition.objects != nil { return 14 }
         if look.tone == .dark || look.tone == .light || !composition.brushStrokes.isEmpty { return 13 }
         if composition.contourStyle == .layered { return 12 }

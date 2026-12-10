@@ -59,19 +59,19 @@ enum WallpaperGeneration {
               minimumArchiveVersion: 6, sample: AuroraPattern.sample),
         .init(id: prismsID, name: "Prisms", symbol: "triangle", isBeta: false,
               minimumArchiveVersion: 6, sample: PrismsPattern.sample),
-        .init(id: liquidInkID, name: "Liquid Ink", symbol: "drop", isBeta: true,
+        .init(id: liquidInkID, name: "Liquid Ink", symbol: "drop", isBeta: false,
               minimumArchiveVersion: 6, sample: LiquidInkPattern.sample),
-        .init(id: causticsID, name: "Light Caustics", symbol: "sun.max", isBeta: true,
+        .init(id: causticsID, name: "Light Caustics", symbol: "sun.max", isBeta: false,
               minimumArchiveVersion: 6, sample: CausticsPattern.sample),
-        .init(id: liquidMetalID, name: "Liquid Metal", symbol: "drop.fill", isBeta: true,
+        .init(id: liquidMetalID, name: "Liquid Metal", symbol: "drop.fill", isBeta: false,
               minimumArchiveVersion: 7, sample: LiquidMetalPattern.sample),
         .init(id: dichroicFilmID, name: "Dichroic Film", symbol: "sparkle", isBeta: true,
               minimumArchiveVersion: 7, sample: DichroicFilmPattern.sample),
-        .init(id: layeredPaperID, name: "Layered Paper", symbol: "square.3.layers.3d", isBeta: true,
+        .init(id: layeredPaperID, name: "Layered Paper", symbol: "square.3.layers.3d", isBeta: false,
               minimumArchiveVersion: 8, sample: LayeredPaperPattern.sample),
-        .init(id: magneticFieldsID, name: "Magnetic Fields", symbol: "lines.measurement.horizontal", isBeta: true,
+        .init(id: magneticFieldsID, name: "Magnetic Fields", symbol: "lines.measurement.horizontal", isBeta: false,
               minimumArchiveVersion: 8, sample: MagneticFieldsPattern.sample),
-        .init(id: glassArcsID, name: "Glass Arcs", symbol: "circle.lefthalf.striped.horizontal", isBeta: true,
+        .init(id: glassArcsID, name: "Glass Arcs", symbol: "circle.lefthalf.striped.horizontal", isBeta: false,
               minimumArchiveVersion: 9, sample: GlassArcsPattern.sample),
         .init(id: planetsID, name: "Planets & Stars", symbol: "globe.americas", isBeta: true,
               minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: true, isEarth: false) }),
@@ -151,7 +151,10 @@ enum WallpaperGeneration {
                                           generatorID: target.id, exportSize: composition.exportSize,
                                           exportFormat: composition.exportFormat)
         }
-        if case .newWallpaper = action { result.prismStyle = composition.prismStyle }
+        if case .newWallpaper = action {
+            result.prismStyle = composition.prismStyle
+            result.magneticStyle = composition.magneticStyle
+        }
         switch action {
         case .newWallpaper, .newVariation, .differentGenerator:
             result.objects = WallpaperObject.generated(for: result.generatorID, seed: seed, symmetry: result.adjustments.symmetry)
