@@ -32,6 +32,19 @@ struct ContentView: View {
                         }
                     }.listStyle(.sidebar)
                 } else {
+                    HStack {
+                        Button(sidebarTab == .history ? "Open History…" : "Open Library…") {
+                            WallpaperWindowCoordinator.shared.target(editor, undo: undo)
+                            openWindow(id: sidebarTab == .history ? "history" : "library")
+                        }
+                        .buttonStyle(.borderless)
+                        Spacer()
+                        if sidebarTab == .library {
+                            Button("Save to Library…", systemImage: "plus", action: requestSave)
+                                .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(isSaving)
+                                .help("Save to Library")
+                        }
+                    }.padding(.horizontal, 10).padding(.bottom, 8)
                     WallpaperSidebar(kind: sidebarTab == .history ? .history : .library) { composition in
                         editor.change("Open Wallpaper", undo: undo) { $0 = composition }
                     }
@@ -39,51 +52,25 @@ struct ContentView: View {
             }
             .navigationSplitViewColumnWidth(min: 158, ideal: 180, max: 226)
         } detail: {
-            EditorCanvas(editor: editor, previewDevice: $previewDevice)
+            EditorCanvas(editor: editor, previewDevice: $previewDevice,
+                         exportBusy: export.isBusy, exportDevice: requestDeviceExport,
+                         exportAll: requestAllDevices, exportOriginal: requestExport)
                 .frame(minWidth: 780, minHeight: 405)
                 .navigationTitle(WallpaperGeneration.name(for: editor.composition.generatorID))
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar {
             ToolbarItem {
-                Menu("Preview", systemImage: previewDevice?.symbol ?? "rectangle") {
-                    Picker("Preview", selection: $previewDevice) {
-                        Text("Canvas").tag(nil as WallpaperDevice?)
-                        ForEach(WallpaperDevice.allCases) { device in
-                            Label(device.name, systemImage: device.symbol).tag(Optional(device))
-                        }
-                    }
-                    .pickerStyle(.inline)
+                Button(previewDevice == nil ? "Device Previews" : "Canvas", systemImage: previewDevice == nil ? "rectangle.on.rectangle" : "square") {
+                    previewDevice = previewDevice == nil ? .mac : nil
                 }
-                .accessibilityValue(previewDevice?.name ?? "Canvas")
-                .help("Preview the wallpaper on a device")
+                .help(previewDevice == nil ? "Preview on your devices" : "Return to the canvas")
             }
-
             ToolbarItem {
-                Button("Export…", systemImage: "square.and.arrow.up", action: requestExport)
+                Button("Export…", systemImage: "square.and.arrow.up") { previewDevice = .mac }
                     .keyboardShortcut("s")
                     .disabled(export.isBusy)
-                    .help("Export the wallpaper as an image")
-            }
-
-            ToolbarItem {
-                Button("History", systemImage: "clock.arrow.circlepath") {
-                    WallpaperWindowCoordinator.shared.target(editor, undo: undo)
-                    openWindow(id: "history")
-                }
-                .help("View generation history")
-            }
-
-            ToolbarItem {
-                Menu("Library", systemImage: "square.stack") {
-                    Button("Open Library…") {
-                        WallpaperWindowCoordinator.shared.target(editor, undo: undo)
-                        openWindow(id: "library")
-                    }
-                    Button("Save to Library…", action: requestSave)
-                        .disabled(isSaving)
-                }
-                .help("Open or save wallpapers in your library")
+                    .help("Preview and export wallpapers")
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -214,6 +201,18 @@ struct ContentView: View {
                 $0.exportFormat = format
             }
         }
+    }
+
+    private func requestDeviceExport(_ device: WallpaperDevice) {
+        let composition = editor.composition.fitted(for: device)
+        export.chooseFile(for: composition, from: NSApp.keyWindow, fixedSize: device.exportSize,
+                          name: "Wallpr - \(device.exportName)") { _, format in
+            editor.change("Set Export Format", undo: undo) { $0.exportFormat = format }
+        }
+    }
+
+    private func requestAllDevices() {
+        export.chooseDeviceFolder(for: editor.composition, from: NSApp.keyWindow)
     }
 
     private func requestSave() {

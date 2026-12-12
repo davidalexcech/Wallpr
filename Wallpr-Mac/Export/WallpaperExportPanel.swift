@@ -15,15 +15,16 @@ final class WallpaperExportSession: ObservableObject {
     private var worker: Task<Void, Error>?
 
     func chooseFile(for composition: WallpaperComposition, from window: NSWindow?,
+                    fixedSize: WallpaperSize? = nil, name: String = "Wallpr Wallpaper",
                     remember: @escaping (WallpaperSize, WallpaperFormat) -> Void) {
         guard !isBusy else { return }
         isBusy = true
         exportedURL = nil
         let panel = NSSavePanel()
-        let options = ExportPanelOptions(size: composition.exportSize, format: composition.exportFormat)
+        let options = ExportPanelOptions(size: fixedSize ?? composition.exportSize, format: composition.exportFormat, fixed: fixedSize != nil)
         panel.title = "Export Wallpaper"
         panel.prompt = "Export"
-        panel.nameFieldStringValue = "Wallpr Wallpaper"
+        panel.nameFieldStringValue = name
         panel.canCreateDirectories = true
         panel.allowsOtherFileTypes = false
         panel.isExtensionHidden = false
@@ -61,6 +62,56 @@ final class WallpaperExportSession: ObservableObject {
         } else {
             panel.begin(completionHandler: completion)
         }
+    }
+
+    func chooseDeviceFolder(for composition: WallpaperComposition, from window: NSWindow?) {
+        guard !isBusy else { return }
+        isBusy = true
+        exportedURL = nil
+        let panel = NSOpenPanel()
+        panel.title = "Export All Device Wallpapers"
+        panel.prompt = "Export Here"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        let plans = DeviceExportPlan.all(for: composition)
+        let completion: (NSApplication.ModalResponse) -> Void = { [self, panel] response in
+            guard response == .OK, let folder = panel.url else { isBusy = false; return }
+            isExporting = true
+            AccessibilityNotification.Announcement("Exporting device wallpapers.").post()
+            let worker = Task.detached(priority: .userInitiated) {
+                defer { folder.stopAccessingSecurityScopedResource() }
+                let suffix = plans[0].request.format.contentType.preferredFilenameExtension ?? plans[0].request.format.rawValue
+                var number = 1
+                var destinations: [URL] = []
+                repeat {
+                    let extra = number == 1 ? "" : " \(number)"
+                    destinations = plans.map { folder.appendingPathComponent("Wallpr - \($0.device.exportName)\(extra).\(suffix)") }
+                    number += 1
+                } while destinations.contains { FileManager.default.fileExists(atPath: $0.path) }
+                for (plan, url) in zip(plans, destinations) {
+                    try Task.checkCancellation()
+                    try WallpaperExporter.write(plan.request, to: WallpaperExportDestination(newURL: url))
+                }
+            }
+            self.worker = worker
+            Task {
+                defer { self.worker = nil; isBusy = false; isExporting = false; isCancelling = false }
+                do {
+                    try await worker.value
+                    exportedURL = folder
+                    AccessibilityNotification.Announcement("Device wallpapers exported.").post()
+                } catch is CancellationError {
+                    AccessibilityNotification.Announcement("Export canceled. Completed files remain in the chosen folder.").post()
+                    errorMessage = "Export canceled. Any files already completed remain in the chosen folder."
+                } catch {
+                    errorMessage = "Some files may already be in the chosen folder. \(error.localizedDescription)"
+                }
+            }
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: completion) }
+        else { panel.begin(completionHandler: completion) }
     }
 
     func cancel() {
@@ -103,6 +154,7 @@ final class WallpaperExportSession: ObservableObject {
 @MainActor
 private final class ExportPanelOptions: NSObject, ObservableObject, NSOpenSavePanelDelegate {
     private weak var panel: NSSavePanel?
+    let fixed: Bool
     @Published var width: String
     @Published var height: String
     @Published var format: WallpaperFormat {
@@ -118,7 +170,8 @@ private final class ExportPanelOptions: NSObject, ObservableObject, NSOpenSavePa
         }
     }
 
-    init(size: WallpaperSize, format: WallpaperFormat) {
+    init(size: WallpaperSize, format: WallpaperFormat, fixed: Bool = false) {
+        self.fixed = fixed
         width = String(size.width)
         height = String(size.height)
         self.format = format
@@ -170,6 +223,9 @@ private struct ExportPanelAccessory: View {
             Picker("Format", selection: $options.format) {
                 ForEach(WallpaperFormat.allCases, id: \.self) { Text($0.title).tag($0) }
             }
+            if options.fixed {
+                LabeledContent("Size", value: options.size?.pixelLabel ?? "")
+            } else {
             LabeledContent("Size") {
                 Menu(presets.first { $0.size == options.size }?.name ?? "Custom") {
                     ForEach(presets) { preset in
@@ -198,6 +254,7 @@ private struct ExportPanelAccessory: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
+            }
         }
         .padding(12)
         .frame(width: 340)
@@ -220,7 +277,7 @@ struct WallpaperExportStatus: View {
             .background(.bar)
         } else if let url = session.exportedURL {
             HStack(spacing: 8) {
-                Label("Wallpaper exported", systemImage: "checkmark.circle")
+                Label("Export complete", systemImage: "checkmark.circle")
                 Spacer()
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 Button("Dismiss", systemImage: "xmark", action: session.dismissResult)

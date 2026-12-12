@@ -555,20 +555,20 @@ enum WallpaperEditing {
         let restoredOldLayer = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: legacyEncoded))
         try check(restoredOldLayer.contourStyle == .legacyLayered, "Previously saved layered contours open as legacy")
 
-        let futureArchive = Data(#"{"version":18}"#.utf8)
+        let futureArchive = Data(#"{"version":20}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.save(composition, named: "Future")
             throw Failure(description: "An unsupported library version was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
         do {
             _ = try await library.duplicate(original.id)
             throw Failure(description: "An unsupported library version was duplicated")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
         do {
             _ = try await library.delete(UUID())
             throw Failure(description: "An unsupported library version was modified")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected save leaves the library file intact")
     }
 
@@ -599,12 +599,12 @@ enum WallpaperEditing {
 
         await reopenedDrafts.flush()
         let file = directory.appending(path: "active-wallpaper.json")
-        let futureArchive = Data(#"{"version":18}"#.utf8)
+        let futureArchive = Data(#"{"version":20}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.saveActive(edited)
             throw Failure(description: "An unsupported active wallpaper was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
         try check(Data(contentsOf: file) == futureArchive, "A new draft leaves an unsupported saved draft intact")
     }
 
@@ -631,12 +631,12 @@ enum WallpaperEditing {
                   "History identifies each generation action")
         try check(Set(history.map(\.id)).count == history.count, "History entries have unique identities")
         let file = directory.appending(path: "generation-history.json")
-        let futureArchive = Data(#"{"version":18}"#.utf8)
+        let futureArchive = Data(#"{"version":20}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.recordGeneration(composition, action: "New Wallpaper")
             throw Failure(description: "An unsupported history was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(18) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected generation leaves newer history intact")
     }
 
@@ -676,9 +676,28 @@ enum WallpaperEditing {
         let brighter = GradientRenderer.tonalColor(color, tone: .light, shift: 0.2)
         let darker = GradientRenderer.tonalColor(color, tone: .dark, shift: -0.1)
         func luma(_ c: GradientColor) -> Double { c.red * 0.2126 + c.green * 0.7152 + c.blue * 0.0722 }
-        try check(abs(luma(brighter) - luma(color) - 0.2) < 0.00001 &&
-                  abs(luma(darker) - luma(color) + 0.1) < 0.00001,
-                  "Tone shifts palette luminance by the same amount")
+        let black = GradientRenderer.tonalColor(GradientColor(red: 0.1, green: 0.1, blue: 0.1), tone: .oled, shift: 0)
+        try check(luma(brighter) > luma(color) + 0.07 && luma(darker) < luma(color) - 0.03 && luma(black) == 0,
+                  "Tone creates light, dark and true-black palette variants")
+        var glass = composition
+        glass.adjustments.glassPanes = 24
+        glass.adjustments.tone = .oled
+        try await library.saveActive(glass)
+        let restoredGlass = try await library.active()
+        let glassArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("active-wallpaper.json"))) as? [String: Any])
+        try check(restoredGlass == glass && glassArchive["version"] as? Int == 18, "Glass panes and OLED tone survive reopening")
+        var deviceDesign = composition
+        deviceDesign.deviceFittings.iPhone.x = 0.2
+        deviceDesign.prismStyle = .wavyLines
+        try await library.saveActive(deviceDesign)
+        let restoredDevice = try await library.active()
+        let deviceArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("active-wallpaper.json"))) as? [String: Any])
+        try check(restoredDevice == deviceDesign && deviceArchive["version"] as? Int == 19,
+                  "Device framing and Wavy Lines survive reopening in the protected archive version")
+        let withGlass = try GradientRenderer.image(for: glass.gradient, width: 100, height: 100, adjustments: glass.adjustments)
+        glass.adjustments.glassPanes = 0
+        let withoutGlass = try GradientRenderer.image(for: glass.gradient, width: 100, height: 100, adjustments: glass.adjustments)
+        try check(withGlass.dataProvider?.data != withoutGlass.dataProvider?.data, "Glass panes affect the rendered artwork")
     }
 
     private static func checkAurora(_ composition: WallpaperComposition) throws {

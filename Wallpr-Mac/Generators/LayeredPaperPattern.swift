@@ -13,12 +13,19 @@ enum LayeredPaperPattern {
                 detail * 0.065 * sin(dx * (7 + detail * 7) - phase + i * 0.8)
             let symmetric = 0.055 * cos(dx * 3.2) + detail * 0.055 * cos(dx * (7 + detail * 7))
             let curve = (asymmetric * (1 - symmetry) + symmetric * symmetry) * radius / 0.32
-            let distance = dy - curve
+            let distance: Double
+            switch context.waveStyle {
+            case .flowing: distance = dy - curve
+            case .soft: distance = dy - dx * (1 - symmetry) * (0.04 + 0.22 * detail) * sin(phase + i * 0.63)
+            case .layered:
+                let offset = (1 - symmetry) * 0.25 * sin(phase + i * 0.7)
+                distance = dy - abs(dx - offset) * (0.12 + detail * 0.42)
+            }
             if distance >= 0 {
                 let stops = context.wallpaper.stops
                 value = stops[variant % stops.count].position
-                shadow = 0.16 * exp(-distance * 65)
-                highlight = 0.045 * exp(-distance * 100)
+                shadow = (0.10 + detail * 0.12) * exp(-distance * (45 + detail * 40))
+                highlight = (0.03 + detail * 0.03) * exp(-distance * 100)
             }
         }
         if let objects = context.objects {

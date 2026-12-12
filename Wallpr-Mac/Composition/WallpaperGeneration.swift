@@ -51,6 +51,17 @@ enum WallpaperGeneration {
 
     static func isSpace(_ id: String) -> Bool { [planetsID, starfieldID, earthID].contains(id) }
 
+    static func patternVariation(seed: UInt64) -> SIMD4<Double> {
+        var random = SeededRandom(state: seed ^ 0xA0761D6478BD642F)
+        return SIMD4(random.value(in: 0...1), random.value(in: 0...1),
+                     random.value(in: 0...1), random.value(in: 0...1))
+    }
+
+    static func supportsGlassPanes(_ id: String) -> Bool {
+        [GradientGenerator.id, wavesID, contoursID, auroraID, prismsID, liquidInkID,
+         causticsID, liquidMetalID, layeredPaperID].contains(id)
+    }
+
     static func usesEditablePalette(_ id: String) -> Bool {
         ![prismsID, dichroicFilmID, planetsID, starfieldID, earthID].contains(id)
     }
@@ -162,6 +173,7 @@ enum WallpaperGeneration {
         if case .newWallpaper = action {
             result.prismStyle = composition.prismStyle
             result.magneticStyle = composition.magneticStyle
+            result.deviceFittings = composition.deviceFittings
         }
         switch action {
         case .newWallpaper, .newVariation, .differentGenerator:

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1](docs/releases/v2.1.md) — Draft
+
+- Add editable Glass Panes, post-blur glass refraction, refreshed palette-aware tones, and new variations across the wallpaper generators.
+- Preview and adjust Mac, iPad, and iPhone wallpapers together, then export individually or as a set. Metal previews refine to native resolution when available.
+- Restore Prism Wavy Lines, add paper styles and canvas rotation, and move history and library actions into the sidebar.
+- Save independent device framing with archive version 19; existing saved wallpapers remain readable.
+
 ## [2.0](docs/releases/v2.0.md) — Draft
 
 - Render built-in generators, editable objects, and Bend Brush strokes with Metal compute when available, with a CPU fallback. Metal also applies grain after blur.

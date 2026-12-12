@@ -3,6 +3,10 @@ import SwiftUI
 struct EditorCanvas: View {
     @ObservedObject var editor: WallpaperEditor
     @Binding var previewDevice: WallpaperDevice?
+    var exportBusy: Bool
+    var exportDevice: (WallpaperDevice) -> Void
+    var exportAll: () -> Void
+    var exportOriginal: () -> Void
     @Environment(\.undoManager) private var undo
 
     @State private var showsHandles = false
@@ -24,7 +28,7 @@ struct EditorCanvas: View {
 
     private var showsAppearancePicker: Bool {
         [GradientGenerator.id, WallpaperGeneration.prismsID, WallpaperGeneration.wavesID,
-         WallpaperGeneration.causticsID, WallpaperGeneration.contoursID, WallpaperGeneration.magneticFieldsID]
+         WallpaperGeneration.causticsID, WallpaperGeneration.contoursID, WallpaperGeneration.magneticFieldsID, WallpaperGeneration.layeredPaperID]
             .contains(editor.composition.generatorID)
     }
 
@@ -34,11 +38,12 @@ struct EditorCanvas: View {
         HStack(spacing: 0) {
         GeometryReader { proxy in
             VStack(spacing: 14) {
-                if let previewDevice {
-                    DeviceShowcase(device: previewDevice, composition: displayedComposition, isEditing: editor.isEditing)
-                        .id(previewDevice)
-                        .frame(width: max(1, proxy.size.width - 44), height: max(1, proxy.size.height - 138))
-                    previewOptions(previewDevice)
+                if previewDevice != nil {
+                    DeviceWorkspace(editor: editor, composition: displayedComposition,
+                                    exportBusy: exportBusy, exportDevice: exportDevice,
+                                    exportAll: exportAll, exportOriginal: exportOriginal,
+                                    done: { previewDevice = nil })
+                        .frame(width: max(1, proxy.size.width - 24), height: max(1, proxy.size.height - 24))
                 } else {
                     let height = max(1, min((proxy.size.width - 48) / WallpaperCanvas.aspect, proxy.size.height - 86))
                     board(CGSize(width: height * WallpaperCanvas.aspect, height: height))
@@ -47,31 +52,11 @@ struct EditorCanvas: View {
             .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        Divider()
-        inspector
-            .frame(width: 310)
+        if previewDevice == nil {
+            Divider()
+            inspector.frame(width: 310)
         }
-    }
-
-    private func previewOptions(_ device: WallpaperDevice) -> some View {
-        let isSelected = editor.composition.exportSize == device.size
-        return HStack(spacing: 10) {
-            Text(device.name).fontWeight(.medium)
-            Text(device.size.pixelLabel)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            if device.size.cropsCanvas {
-                Label("Cropped to fill", systemImage: "crop")
-                    .foregroundStyle(.secondary)
-            }
-            Button(isSelected ? "Size Selected" : "Use This Size") {
-                editor.change("Set Wallpaper Size", undo: undo) { $0.exportSize = device.size }
-            }
-            .disabled(isSelected)
-            .help("Set the export size to \(device.size.pixelLabel) pixels")
         }
-        .controlSize(.small)
-        .font(.callout)
     }
 
     private func board(_ size: CGSize) -> some View {
@@ -226,7 +211,7 @@ struct EditorCanvas: View {
                             set: { style in editor.change("Change Prism Style", undo: undo) { $0.setPrismStyle(style) } }
                         )) {
                             ForEach(PrismStyle.allCases, id: \.self) { style in
-                                Text(style.rawValue.capitalized).tag(style)
+                                Text(style.title).tag(style)
                             }
                         }
                     } else if editor.composition.generatorID == WallpaperGeneration.wavesID || editor.composition.generatorID == WallpaperGeneration.causticsID {
@@ -234,6 +219,12 @@ struct EditorCanvas: View {
                             ForEach(WaveStyle.allCases, id: \.self) { style in
                                 Text(style.title).tag(style)
                             }
+                        }
+                    } else if editor.composition.generatorID == WallpaperGeneration.layeredPaperID {
+                        Picker("Paper Style", selection: waveStyle) {
+                            Text("Curved").tag(WaveStyle.flowing)
+                            Text("Straight").tag(WaveStyle.soft)
+                            Text("Folded").tag(WaveStyle.layered)
                         }
                     } else if editor.composition.generatorID == WallpaperGeneration.contoursID {
                         Picker("Contour Style", selection: contourStyle) {
@@ -359,7 +350,7 @@ struct EditorCanvas: View {
                         ), in: -180...180) { Text("Surface Rotation") } onEditingChanged: { editing in
                             if editing { editor.beginInteraction("Rotate Planet Surface") }
                             else { editor.endInteraction(undo: undo) }
-                        }
+                        }.labelsHidden()
                     }
                 }
                 HStack {

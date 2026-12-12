@@ -42,6 +42,22 @@ enum WallpaperDevice: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var exportSize: WallpaperSize {
+        switch self {
+        case .mac: WallpaperCanvas.size
+        case .iPhone: size
+        case .iPadPortrait, .iPadLandscape: WallpaperSize(width: 2360, height: 2360)
+        }
+    }
+
+    var exportName: String {
+        switch self {
+        case .mac: "Mac"
+        case .iPhone: "iPhone"
+        case .iPadPortrait, .iPadLandscape: "iPad"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .mac: "laptopcomputer"

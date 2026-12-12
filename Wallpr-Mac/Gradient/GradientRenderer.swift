@@ -36,34 +36,32 @@ enum GradientRenderer {
         let grain = adjustments.grain * 0.28
         let stops: [GradientStop]
         if generatorID == WallpaperGeneration.prismsID {
-            let spectrum: [UInt32] = [0xE64360, 0xFFA84B, 0xF9E67D, 0x65DAAF, 0x52B9F2, 0x9C80E9, 0xE64360]
+            let spectrum: [UInt32] = [0xEC386C, 0xFF934D, 0xFFE2A0, 0xA6E5F8, 0x698FF4, 0xAD72E5, 0xEC386C]
             stops = prismStyle == .hypernova ? hypernovaStops(seed: wallpaper.seed) : spectrum.enumerated().map {
                 GradientStop(id: $0.offset, color: GradientColor(hex: $0.element), position: Double($0.offset) / Double(spectrum.count - 1))
             }
         } else {
             stops = wallpaper.stops
         }
-        let gradient = GradientRamp(stops: stops, smoothEnds: generatorID == GradientGenerator.id && wallpaper.geometry.shape == .angular)
-        let colors = (0...4096).map { gradient.color(at: Double($0) / 4096) }
-        let shift: Double
-        if let tone = adjustments.tone, tone != .default {
-            let luminances = colors.map { $0.red * 0.2126 + $0.green * 0.7152 + $0.blue * 0.0722 }
-            switch tone {
-            case .light: shift = (1 - (luminances.max() ?? 1)) * 0.20
-            case .dark: shift = -(luminances.min() ?? 0) * 0.20
-            default: shift = 0
-            }
-        } else {
-            shift = 0
+        // Tone operates on the individual palette stops before interpolation, so it
+        // changes the palette rather than applying a uniform filter to the image.
+        let paletteValues = stops.map { ($0.color.red + $0.color.green + $0.color.blue) / 3 }
+        let darkest = paletteValues.min() ?? 0
+        let paletteSpread = (paletteValues.max() ?? 1) - darkest
+        let meanLightness = stops.map { (max($0.color.red, $0.color.green, $0.color.blue) + min($0.color.red, $0.color.green, $0.color.blue)) * 0.5 }.reduce(0, +) / Double(stops.count)
+        let tonedStops = stops.map { stop -> GradientStop in
+            guard let tone = adjustments.tone, tone != .default else { return stop }
+            var result = stop
+            result.color = tonalColor(stop.color, tone: tone, shift: darkest, spread: paletteSpread, mean: meanLightness)
+            return result
         }
-        let ramp = colors.map { color in
-            let toned = adjustments.tone.map { tonalColor(color, tone: $0, shift: shift) } ?? color
-            return adjusted(toned, brightness: adjustments.tone == nil ? adjustments.brightness : 0,
-                            saturation: adjustments.saturation)
+        let gradient = GradientRamp(stops: tonedStops, smoothEnds: generatorID == GradientGenerator.id && wallpaper.geometry.shape == .angular)
+        let ramp = (0...4096).map { index in
+            adjusted(gradient.color(at: Double(index) / 4096),
+                     brightness: adjustments.tone == nil ? adjustments.brightness : 0,
+                     saturation: adjustments.saturation)
         }
-        let auroraRamp = generatorID == WallpaperGeneration.auroraID ? colors.map {
-            adjusted($0, brightness: 0, saturation: adjustments.saturation)
-        } : []
+        let auroraRamp = generatorID == WallpaperGeneration.auroraID ? ramp : []
         let last = Double(ramp.count - 1)
         let canvasWidth = Double(WallpaperCanvas.size.width)
         let canvasHeight = Double(WallpaperCanvas.size.height)
@@ -97,7 +95,7 @@ enum GradientRenderer {
         } else {
             pairedAurora = false
         }
-        let patternContext = PatternContext(wallpaper: wallpaper, phase: phase, complexity: complexity,
+        let patternContext = PatternContext(wallpaper: wallpaper, phase: phase, variation: WallpaperGeneration.patternVariation(seed: wallpaper.seed), complexity: complexity,
                                             symmetry: symmetry, stepX: stepX, stepY: stepY,
                                             canvasWidth: canvasWidth, canvasHeight: canvasHeight,
                                             waveStyle: waveStyle, contourStyle: contourStyle, prismStyle: prismStyle, magneticStyle: magneticStyle,
@@ -210,15 +208,10 @@ enum GradientRenderer {
                         var color = shaded + (SIMD3(repeating: 1) - shaded) * min(1, highlight + spaceLight)
                         if let intrinsic = sample.color {
                             let source = GradientColor(red: intrinsic.x, green: intrinsic.y, blue: intrinsic.z)
-                            let brightness: Double
-                            switch adjustments.tone {
-                            case .light: brightness = 12
-                            case .dark: brightness = -15
-                            case .default: brightness = 0
-                            case nil: brightness = adjustments.brightness
-                            }
-                            color = brightness == 0 && adjustments.saturation == 0 ? intrinsic :
-                                adjusted(source, brightness: brightness, saturation: adjustments.saturation)
+                            let tone = WallpaperGeneration.isSpace(generatorID) ? nil : adjustments.tone
+                            let toned = tone.map { tonalColor(source, tone: $0, shift: 0) } ?? source
+                            color = adjusted(toned, brightness: tone == nil ? (WallpaperGeneration.isSpace(generatorID) ? 0 : adjustments.brightness) : 0,
+                                             saturation: adjustments.saturation)
                         }
                         if sample.auroraGlow > 0 {
                             let source = auroraRamp[index] + (auroraRamp[min(index + 1, auroraRamp.count - 1)] - auroraRamp[index]) * fraction
@@ -247,7 +240,13 @@ enum GradientRenderer {
                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
             throw RenderError.imageCreationFailed
         }
-        guard adjustments.blur > 0 else { return image }
+        func finish(_ image: CGImage) throws -> CGImage {
+            try opticalGlass(image, viewport: viewport, framing: framing,
+                             panes: WallpaperGeneration.supportsGlassPanes(generatorID) ? adjustments.glassPanes : 0,
+                             arcs: generatorID == WallpaperGeneration.glassArcsID ? visibleObjects : nil,
+                             complexity: complexity, phase: phase, useGPU: backend != .cpu)
+        }
+        guard adjustments.blur > 0 else { return try finish(image) }
         try Task.checkCancellation()
         let radius = adjustments.blur / 100 * min(Double(width) / crop.width, Double(height) / crop.height) * 0.025
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
@@ -258,7 +257,7 @@ enum GradientRenderer {
             throw RenderError.imageCreationFailed
         }
         try Task.checkCancellation()
-        guard grain > 0 else { return output }
+        guard grain > 0 else { return try finish(output) }
         var finalPixels = Data(count: byteCount)
         try finalPixels.withUnsafeMutableBytes { rawBuffer in
             guard let context = CGContext(data: rawBuffer.baseAddress, width: width, height: height,
@@ -290,23 +289,177 @@ enum GradientRenderer {
                                        provider: finalProvider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
             throw RenderError.imageCreationFailed
         }
-        return finalImage
+        return try finish(finalImage)
     }
 
-    static func tonalColor(_ color: GradientColor, tone: WallpaperTone, shift: Double) -> GradientColor {
-        let value = SIMD3(color.red, color.green, color.blue)
-        let luma = color.red * 0.2126 + color.green * 0.7152 + color.blue * 0.0722
-        if tone == .default { return color }
-        // A common luminance offset preserves contrast across the selected palette.
-        // Reduce chroma only as needed to keep every channel in gamut.
-        let target = (0...1).clamping(luma + shift)
-        let delta = value - SIMD3(repeating: luma)
-        var scale = 1.0
-        for channel in 0..<3 {
-            if delta[channel] > 0 { scale = min(scale, (1 - target) / delta[channel]) }
-            else if delta[channel] < 0 { scale = min(scale, -target / delta[channel]) }
+    /// Refract the completed image, so glass edges remain crisp over a blurred wallpaper.
+    private static func opticalGlass(_ image: CGImage, viewport: WallpaperSize, framing: ArtworkTransform,
+                                     panes: Double, arcs: [WallpaperObject]?, complexity: Double,
+                                     phase: Double, useGPU: Bool) throws -> CGImage {
+        let layers = (arcs ?? []).filter { $0.kind == .glassArc && $0.isVisible }.map(PatternObject.init)
+        guard panes >= 1 || !layers.isEmpty else { return image }
+        let width = image.width, height = image.height, rowBytes = width * 4
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw RenderError.imageCreationFailed }
+        var source = [UInt8](repeating: 0, count: rowBytes * height)
+        try source.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(data: raw.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: rowBytes, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                            CGBitmapInfo.byteOrder32Big.rawValue) else { throw RenderError.imageCreationFailed }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
-        let result = SIMD3(repeating: target) + delta * max(0, scale)
+        if useGPU, let accelerated = try GradientGPU.opticalGlass(source: source, width: width, height: height,
+                                                          viewport: viewport, framing: framing, panes: panes,
+                                                          arcs: layers.map(\.object), complexity: complexity, phase: phase) {
+            guard let provider = CGDataProvider(data: accelerated as CFData),
+                  let result = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                       bytesPerRow: rowBytes, space: space,
+                                       bitmapInfo: [.byteOrder32Big, CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)],
+                                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+                throw RenderError.imageCreationFailed
+            }
+            return result
+        }
+        let crop = viewport.canvasCrop
+        let mapping = framing.mapping(aspect: WallpaperCanvas.aspect)
+        let angle = framing.rotation * .pi / 180
+        let cosAngle = cos(angle), sinAngle = sin(angle)
+        let origin = mapping.artworkPoint(GradientPoint(x: crop.minX + 0.5 * crop.width / Double(width),
+                                                        y: crop.minY + 0.5 * crop.height / Double(height)))
+        let nextX = mapping.artworkPoint(GradientPoint(x: crop.minX + 1.5 * crop.width / Double(width),
+                                                       y: crop.minY + 0.5 * crop.height / Double(height)))
+        let nextY = mapping.artworkPoint(GradientPoint(x: crop.minX + 0.5 * crop.width / Double(width),
+                                                       y: crop.minY + 1.5 * crop.height / Double(height)))
+        let paneXStep = (nextX.x - origin.x) * panes
+        let paneYStep = (nextY.x - origin.x) * panes
+        var destination = Data(count: rowBytes * height)
+        try destination.withUnsafeMutableBytes { raw in
+            let out = raw.bindMemory(to: UInt8.self)
+            for y in 0..<height {
+                try Task.checkCancellation()
+                let canvasY = crop.minY + (Double(y) + 0.5) * crop.height / Double(height)
+                for x in 0..<width {
+                    var dx = 0.0, dy = 0.0, highlight = 0.0, shade = 0.0
+                    var dispersionX = 0.0, dispersionY = 0.0
+                    if panes >= 1 {
+                        let position = origin.x * panes + Double(x) * paneXStep + Double(y) * paneYStep
+                        let local = position - floor(position)
+                        let t = (0...1).clamping((local - 0.60) / 0.40)
+                        let offset = -0.22 * t * t / panes * framing.scale
+                        dx = offset * cosAngle
+                        dy = offset * sinAngle
+                        dispersionX = abs(offset) * 0.16 * cosAngle
+                        dispersionY = abs(offset) * 0.16 * sinAngle
+                        highlight = exp(-local * 28) * 0.38
+                        shade = exp(-(1 - local) * 18) * 0.24
+                    }
+                    if !layers.isEmpty {
+                        let canvasX = crop.minX + (Double(x) + 0.5) * crop.width / Double(width)
+                        let point = mapping.artworkPoint(GradientPoint(x: canvasX, y: canvasY))
+                        var best = 0.0
+                        for layer in layers {
+                            let (lx, ly) = layer.local(point)
+                            let index = layer.object.variant
+                            let distance = GlassArcsPattern.distance(dx: lx, dy: ly, index: index, phase: phase)
+                            let edge = distance - layer.object.radius
+                            let strength = index < 4 ? 1 : (0...1).clamping(complexity * 14 - Double(index - 4))
+                            guard strength > 0, edge > -0.038, edge < 0.004 else { continue }
+                            let t = (0...1).clamping((edge + 0.038) / 0.038)
+                            let refraction = strength * 0.013 * sin(t * .pi)
+                            if refraction > best {
+                                best = refraction
+                                let length = max(0.00001, hypot(lx, ly))
+                                let localX = lx / length, localY = ly / length
+                                let worldX = localX * layer.cosine - localY * layer.sine
+                                let worldY = localX * layer.sine + localY * layer.cosine
+                                dx = (worldX * cosAngle - worldY * sinAngle) * refraction * framing.scale
+                                dy = (worldX * sinAngle + worldY * cosAngle) * refraction * framing.scale
+                                dispersionX = dx * 0.08
+                                dispersionY = dy * 0.08
+                            }
+                            highlight = max(highlight, strength * 0.28 * exp(-pow(edge / 0.0022, 2)))
+                            shade = max(shade, strength * 0.10 * exp(-pow((edge + 0.006) / 0.004, 2)))
+                        }
+                    }
+                    let output = (y * width + x) * 4
+                    for channel in 0..<3 {
+                        let chromatic = Double(1 - channel)
+                        let sx = (0...Double(width - 1)).clamping(Double(x) + (dx + chromatic * dispersionX) * Double(width) / crop.width)
+                        let sy = (0...Double(height - 1)).clamping(Double(y) + (dy + chromatic * dispersionY) * Double(height) / crop.height)
+                        let y0 = Int(sy), y1 = min(height - 1, y0 + 1), fy = sy - Double(y0)
+                        let x0 = Int(sx), x1 = min(width - 1, x0 + 1), fx = sx - Double(x0)
+                        let a = Double(source[(y0 * width + x0) * 4 + channel])
+                        let b = Double(source[(y0 * width + x1) * 4 + channel])
+                        let c = Double(source[(y1 * width + x0) * 4 + channel])
+                        let d = Double(source[(y1 * width + x1) * 4 + channel])
+                        let color = ((a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy) * (1 - shade)
+                        out[output + channel] = UInt8(clamping: Int((color + (255 - color) * highlight).rounded()))
+                    }
+                    out[output + 3] = 255
+                }
+            }
+        }
+        guard let provider = CGDataProvider(data: destination as CFData),
+              let result = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                   bytesPerRow: rowBytes, space: space,
+                                   bitmapInfo: [.byteOrder32Big, CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)],
+                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+            throw RenderError.imageCreationFailed
+        }
+        return result
+    }
+
+    static func tonalColor(_ color: GradientColor, tone: WallpaperTone, shift: Double, spread: Double = 1, mean: Double = 0.5) -> GradientColor {
+        if tone == .default { return color }
+        let maximum = max(color.red, color.green, color.blue)
+        let minimum = min(color.red, color.green, color.blue)
+        let delta = maximum - minimum
+        let lightness = (maximum + minimum) * 0.5
+        var saturation = delta < 0.000001 ? 0 : delta / max(0.000001, 1 - abs(2 * lightness - 1))
+        var hue = 0.0
+        if delta > 0.000001 {
+            if maximum == color.red { hue = (color.green - color.blue) / delta }
+            else if maximum == color.green { hue = (color.blue - color.red) / delta + 2 }
+            else { hue = (color.red - color.green) / delta + 4 }
+            hue = (hue / 6 + 1).truncatingRemainder(dividingBy: 1)
+        }
+        var target = lightness
+        switch tone {
+        case .default: break
+        case .dark:
+            let amount = (0.06...0.22).clamping(0.06 + (mean - 0.25) * 0.35)
+            target = lightness - amount * lightness / (lightness + 0.18)
+            saturation = min(1, saturation * 1.08)
+            hue += 0.008 * sin(hue * 2 * .pi)
+        case .light:
+            let amount = (0.07...0.20).clamping(0.07 + (0.68 - mean) * 0.30)
+            target = lightness + amount * (1 - lightness) / (1.18 - lightness)
+            saturation *= 0.88
+            hue -= 0.006 * sin(hue * 2 * .pi)
+        case .oled:
+            // Anchor the darkest palette stop at true black while retaining the
+            // saturation and contrast of the remaining colors.
+            let average = (color.red + color.green + color.blue) / 3
+            let anchor = max(0.10, shift)
+            let transition = max(0.01, min(0.14, spread * 0.35))
+            let weight = average <= anchor + 0.00000001 ? 0 : (0...1).clamping((average - anchor) / transition)
+            target = (0.06 + lightness * 0.78) * weight
+            saturation = min(1, saturation * 1.10)
+        }
+        hue = (hue + 1).truncatingRemainder(dividingBy: 1)
+        let chroma = (1 - abs(2 * target - 1)) * saturation
+        let h = hue * 6
+        let x = chroma * (1 - abs(h.truncatingRemainder(dividingBy: 2) - 1))
+        let components: SIMD3<Double>
+        switch Int(h) {
+        case 0: components = SIMD3(chroma, x, 0)
+        case 1: components = SIMD3(x, chroma, 0)
+        case 2: components = SIMD3(0, chroma, x)
+        case 3: components = SIMD3(0, x, chroma)
+        case 4: components = SIMD3(x, 0, chroma)
+        default: components = SIMD3(chroma, 0, x)
+        }
+        let result = components + SIMD3(repeating: target - chroma / 2)
         return GradientColor(red: result.x, green: result.y, blue: result.z)
     }
 

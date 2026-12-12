@@ -57,10 +57,52 @@ enum GradientGeneration {
         try checkStarCatalogue()
         try checkGrainAfterBlur()
         try checkExtendedArtwork()
+        try checkGlassAndPatternVariation()
         print("Passed fixed seeds, angular center and both sides of the sweep, device preview crops, and dithering")
         try await GradientGPUChecks.run()
         try await WallpaperEditing.run()
         try await WallpaperExportChecks.run()
+    }
+
+    private static func checkGlassAndPatternVariation() throws {
+        let stops = [GradientStop(id: 0, color: GradientColor(hex: 0x182853), position: 0),
+                     GradientStop(id: 1, color: GradientColor(hex: 0xF5A048), position: 1)]
+        let wallpaper = GradientWallpaper(seed: 17, stops: stops,
+            geometry: .linear(start: GradientPoint(x: 0.5, y: 0), end: GradientPoint(x: 0.5, y: 1)))
+        var look = WallpaperAdjustments(blur: 80, tone: .default)
+        let plainImage = try GradientRenderer.image(for: wallpaper, width: 100, height: 100, adjustments: look)
+        let plain = try pixels(in: plainImage)
+        look.glassPanes = 4
+        let glassImage = try GradientRenderer.image(for: wallpaper, width: 100, height: 100, adjustments: look)
+        let glass = try pixels(in: glassImage)
+        for y in [15, 80] {
+            let plainIndex = y * plainImage.bytesPerRow + 10 * 4
+            let glassIndex = y * glassImage.bytesPerRow + 10 * 4
+            try check((0..<3).allSatisfy { abs(Int(plain[plainIndex + $0]) - Int(glass[glassIndex + $0])) <= 1 },
+                      "The clear pane interior preserves the underlying image and orientation: y \(y), plain \(Array(plain[plainIndex..<(plainIndex + 3)])), glass \(Array(glass[glassIndex..<(glassIndex + 3)]))")
+        }
+        let plainEdge = 50 * plainImage.bytesPerRow + 25 * 4
+        let glassEdge = 50 * glassImage.bytesPerRow + 25 * 4
+        try check(Int(glass[glassEdge]) - Int(glass[glassEdge - 4]) > Int(plain[plainEdge]) - Int(plain[plainEdge - 4]) + 8,
+                  "Pane edges remain sharp over a blurred image")
+        var other = wallpaper
+        other = GradientWallpaper(seed: 10_017, stops: other.stops, geometry: other.geometry)
+        for id in [WallpaperGeneration.prismsID, WallpaperGeneration.liquidInkID, WallpaperGeneration.liquidMetalID] {
+            let first = try pixels(in: GradientRenderer.image(for: wallpaper, width: 96, height: 96, generatorID: id))
+            let second = try pixels(in: GradientRenderer.image(for: other, width: 96, height: 96, generatorID: id))
+            try check(first != second, "\(id) uses the full seed for variation")
+        }
+        let layers = WallpaperObject.generated(for: WallpaperGeneration.layeredPaperID, seed: 17, symmetry: 0)
+        for style in [WaveStyle.soft, .layered] {
+            func paper(_ complexity: Double, _ symmetry: Double) throws -> Data {
+                try pixels(in: GradientRenderer.image(for: wallpaper, width: 100, height: 100,
+                    adjustments: WallpaperAdjustments(complexity: complexity, symmetry: symmetry),
+                    generatorID: WallpaperGeneration.layeredPaperID, waveStyle: style, objects: layers))
+            }
+            let baseline = try paper(80, 0)
+            try check(baseline != paper(20, 0) && baseline != paper(80, 100),
+                      "\(style) paper responds to complexity and symmetry")
+        }
     }
 
     private static func checkSquareCanvasAndGradients() throws {

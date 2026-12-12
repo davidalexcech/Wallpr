@@ -34,6 +34,18 @@ struct WallpaperExportRequest: Sendable {
     let format: WallpaperFormat
 }
 
+struct DeviceExportPlan: Sendable {
+    let device: WallpaperDevice
+    let request: WallpaperExportRequest
+
+    static func all(for composition: WallpaperComposition) -> [DeviceExportPlan] {
+        [WallpaperDevice.mac, .iPadPortrait, .iPhone].map { device in
+            DeviceExportPlan(device: device, request: WallpaperExportRequest(
+                composition: composition.fitted(for: device), size: device.exportSize, format: composition.exportFormat))
+        }
+    }
+}
+
 enum WallpaperExportError: LocalizedError {
     case invalidSize
     case wrongExtension(WallpaperFormat)
@@ -61,6 +73,12 @@ struct WallpaperExportDestination: Sendable {
     init(url: URL) throws {
         self.url = url
         original = try Self.identity(at: url)
+    }
+
+    init(newURL url: URL) throws {
+        self.url = url
+        original = nil
+        guard try Self.identity(at: url) == nil else { throw WallpaperExportError.destinationChanged }
     }
 
     // Check the recorded identity before the atomic rename. Use exclusive creation for a new path.

@@ -16,6 +16,7 @@ enum WallpaperExportChecks {
             ],
             geometry: .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5))
         ), shapeSelection: .linear)
+        try checkDevicePlan(wallpaper, directory: directory)
         try checkFormats(wallpaper, directory: directory)
         try checkGeneratorExports(wallpaper, directory: directory)
         try checkWaveStyleExports(wallpaper, directory: directory)
@@ -27,6 +28,32 @@ enum WallpaperExportChecks {
         blurred.adjustments.grain = 18
         try await checkLargeSnapshot(blurred, directory: directory)
         print("Passed sRGB PNG, JPEG and HEIF, device and custom dimensions, atomic replacement, cancellation, and a blurred 6K export during editing")
+    }
+
+    private static func checkDevicePlan(_ composition: WallpaperComposition, directory: URL) throws {
+        var design = composition
+        design.deviceFittings.mac.x = 0.12
+        design.deviceFittings.iPad.rotation = 35
+        design.deviceFittings.iPhone.scale = 1.4
+        let plan = DeviceExportPlan.all(for: design)
+        try check(plan.count == 3 && plan[0].request.size == WallpaperCanvas.size &&
+                  plan[1].request.size == WallpaperSize(width: 2360, height: 2360) &&
+                  plan[2].request.size == WallpaperDevice.iPhone.size,
+                  "Device exports use a 6K Mac square, an orientation-safe iPad square, and an iPhone portrait")
+        try check(plan[0].request.composition.framing == design.fitted(for: .mac).framing &&
+                  plan[1].request.composition.framing == design.fitted(for: .iPadLandscape).framing &&
+                  plan[2].request.composition.framing == design.fitted(for: .iPhone).framing,
+                  "Each export snapshots the matching device framing, including both iPad orientations")
+        try check(plan[0].request.composition.framing != plan[1].request.composition.framing &&
+                  plan[1].request.composition.framing != plan[2].request.composition.framing,
+                  "Device crops remain independent")
+        let occupied = directory.appending(path: "occupied.png")
+        try Data("keep".utf8).write(to: occupied)
+        do {
+            _ = try WallpaperExportDestination(newURL: occupied)
+            throw Failure(description: "Batch export accepted an existing destination")
+        } catch WallpaperExportError.destinationChanged {}
+        try check(try Data(contentsOf: occupied) == Data("keep".utf8), "Batch exports never silently replace an existing file")
     }
 
     private static func checkGeneratorExports(_ composition: WallpaperComposition, directory: URL) throws {

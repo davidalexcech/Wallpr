@@ -134,7 +134,7 @@ enum SpacePattern {
 
     // Stable artwork-space cells keep the star catalogue fixed across preview and export sizes.
     static func starLight(x: Double, y: Double, seed: UInt64, complexity: Double) -> Double {
-        let scale = 65.0
+        let scale = 110.0
         let sx = x * scale, sy = y * scale
         let ix = Int64(floor(sx)), iy = Int64(floor(sy))
         var hash = UInt64(bitPattern: ix) &* 0x9E3779B97F4A7C15 ^ UInt64(bitPattern: iy) &* 0xBF58476D1CE4E5B9 ^ seed
@@ -142,10 +142,10 @@ enum SpacePattern {
         hash = (hash ^ (hash >> 27)) &* 0x94D049BB133111EB
         hash ^= hash >> 31
         let selection = Double(hash & 0xFFFF) / 65535
-        guard selection < 0.025 + 0.22 * complexity else { return 0 }
+        guard selection < 0.06 + 0.25 * complexity else { return 0 }
         let fx = Double((hash >> 16) & 255) / 255, fy = Double((hash >> 24) & 255) / 255
         let distance = hypot(sx - floor(sx) - fx, sy - floor(sy) - fy)
         let brightness = 0.35 + 0.65 * Double((hash >> 32) & 255) / 255
-        return brightness * max(0, 1 - distance * 5)
+        return brightness * max(0, 1 - distance * 7)
     }
 }

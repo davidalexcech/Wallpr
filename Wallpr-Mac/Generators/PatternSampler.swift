@@ -10,6 +10,7 @@ struct PatternInput {
 struct PatternContext {
     let wallpaper: GradientWallpaper
     let phase: Double
+    let variation: SIMD4<Double>
     let complexity: Double
     let symmetry: Double
     let stepX: Double

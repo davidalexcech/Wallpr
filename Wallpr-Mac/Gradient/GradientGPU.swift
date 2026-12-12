@@ -9,6 +9,7 @@ enum GradientGPU {
         let queue: MTLCommandQueue
         let state: MTLComputePipelineState
         let grainState: MTLComputePipelineState
+        let glassState: MTLComputePipelineState
         private let textureLock = NSLock()
         private var textureCache: [PlanetModel: (buffer: MTLBuffer, width: Int, height: Int)] = [:]
 
@@ -39,12 +40,15 @@ enum GradientGPU {
             guard let library = try? device.makeLibrary(source: source, options: options),
                   let function = library.makeFunction(name: "wallprRender"),
                   let grainFunction = library.makeFunction(name: "wallprGrain"),
+                  let glassFunction = library.makeFunction(name: "wallprGlass"),
                   let state = try? device.makeComputePipelineState(function: function),
-                  let grainState = try? device.makeComputePipelineState(function: grainFunction) else { return nil }
+                  let grainState = try? device.makeComputePipelineState(function: grainFunction),
+                  let glassState = try? device.makeComputePipelineState(function: glassFunction) else { return nil }
             self.device = device
             self.queue = queue
             self.state = state
             self.grainState = grainState
+            self.glassState = glassState
         }
     }
 
@@ -105,6 +109,54 @@ enum GradientGPU {
         return true
     }
 
+    /// Refracts the already blurred raster in bounded output tiles.
+    static func opticalGlass(source: [UInt8], width: Int, height: Int, viewport: WallpaperSize,
+                             framing: ArtworkTransform, panes: Double, arcs: [WallpaperObject],
+                             complexity: Double, phase: Double) throws -> Data? {
+        guard let pipeline, source.count <= pipeline.device.maxBufferLength,
+              let input = pipeline.device.makeBuffer(bytes: source, length: source.count, options: .storageModeShared) else { return nil }
+        let tileRows = min(128, height), rowBytes = width * 4
+        guard let output = pipeline.device.makeBuffer(length: rowBytes * tileRows, options: .storageModeShared) else { return nil }
+        let crop = viewport.canvasCrop, angle = framing.rotation * .pi / 180
+        let parameters: [Float] = [Float(crop.minX), Float(crop.minY), Float(crop.width), Float(crop.height),
+                                   Float(framing.x), Float(framing.y), Float(framing.scale), Float(cos(angle)), Float(sin(angle)),
+                                   Float(panes), Float(complexity), Float(phase)]
+        let objects = arcs.flatMap { object -> [SIMD4<Float>] in
+            let a = object.rotation * .pi / 180
+            return [SIMD4(Float(object.center.x), Float(object.center.y), Float(object.radius), Float(object.variant)),
+                    SIMD4(Float(cos(a)), Float(sin(a)), 0, 0)]
+        }
+        let objectsData = objects.isEmpty ? [SIMD4<Float>.zero] : objects
+        var result = Data(count: rowBytes * height)
+        do { try result.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            for start in stride(from: 0, to: height, by: tileRows) {
+                try Task.checkCancellation()
+                let rows = min(tileRows, height - start)
+                let metadata = [UInt32(width), UInt32(height), UInt32(start), UInt32(arcs.count)]
+                guard let command = pipeline.queue.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder() else { throw GradientRenderer.RenderError.gpuUnavailable }
+                encoder.setComputePipelineState(pipeline.glassState)
+                encoder.setBuffer(input, offset: 0, index: 0)
+                encoder.setBuffer(output, offset: 0, index: 1)
+                parameters.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 2) }
+                metadata.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 3) }
+                objectsData.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 4) }
+                let wide = pipeline.glassState.threadExecutionWidth
+                let high = max(1, min(8, pipeline.glassState.maxTotalThreadsPerThreadgroup / wide))
+                encoder.dispatchThreads(MTLSize(width: width, height: rows, depth: 1),
+                                        threadsPerThreadgroup: MTLSize(width: wide, height: high, depth: 1))
+                encoder.endEncoding()
+                command.commit()
+                command.waitUntilCompleted()
+                try Task.checkCancellation()
+                guard command.status == .completed else { throw GradientRenderer.RenderError.gpuUnavailable }
+                memcpy(base.advanced(by: start * rowBytes), output.contents(), rows * rowBytes)
+            }
+        } } catch is CancellationError { throw CancellationError() }
+        catch { return nil }
+        return result
+    }
+
     /// Returns nil for unsupported requests or Metal errors; cancellation always propagates.
     static func pixels(for wallpaper: GradientWallpaper, width: Int, height: Int,
                        framing: ArtworkTransform, adjustments: WallpaperAdjustments,
@@ -122,16 +174,20 @@ enum GradientGPU {
         switch adjustments.tone {
         case .light: brightness = 12
         case .dark: brightness = -15
+        case .oled: brightness = 0
         case .default: brightness = 0
         case nil: brightness = adjustments.brightness
         }
+        let variation = WallpaperGeneration.patternVariation(seed: wallpaper.seed)
         var values: [Float] = [Float(crop.minX), Float(crop.minY), Float(crop.width), Float(crop.height),
                                Float(framing.x), Float(framing.y), Float(1 / framing.scale),
                                Float(cos(angle)), Float(sin(angle)), Float(adjustments.complexity / 100),
                                Float(adjustments.symmetry / 100), Float(Double(wallpaper.seed % 10_000) / 10_000 * 2 * .pi),
                                Float(adjustments.blur == 0 ? adjustments.grain * 0.28 : 0), 0, 0, 0, 0, 0, 0,
                                Float(adjustments.saturation), Float(brightness),
-                               Float(crop.width / Double(width)), Float(crop.height / Double(height))]
+                               Float(crop.width / Double(width)), Float(crop.height / Double(height)),
+                               Float(generatorID == WallpaperGeneration.dichroicFilmID ? (adjustments.tone == .dark ? 1 : adjustments.tone == .light ? 2 : adjustments.tone == .oled ? 3 : 0) : 0),
+                               Float(variation.x), Float(variation.y), Float(variation.z), Float(variation.w)]
         let shape: UInt32
         switch wallpaper.geometry {
         case let .linear(start, end):
@@ -147,7 +203,7 @@ enum GradientGPU {
             values[17] = Float(GradientGeometry.editableSweepRange.clamping(sweep)); values[18] = Float(startAngle)
         }
         let style: UInt32
-        if mode == 3 { style = prismStyle == .waves ? 0 : 1 }
+        if mode == 3 { style = prismStyle == .waves ? 0 : prismStyle == .hypernova ? 1 : 2 }
         else {
             switch waveStyle {
             case .flowing: style = 0

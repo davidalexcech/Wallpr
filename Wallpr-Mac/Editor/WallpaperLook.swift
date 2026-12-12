@@ -7,6 +7,7 @@ struct WallpaperLook: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
+            if !WallpaperGeneration.isSpace(editor.composition.generatorID) {
             Picker("Tone", selection: Binding(
                 get: { editor.composition.adjustments.tone ?? .default },
                 set: { tone in editor.change("Change Tone", undo: undo) { $0.adjustments.tone = tone } }
@@ -14,24 +15,66 @@ struct WallpaperLook: View {
                 Text("Default").tag(WallpaperTone.default)
                 Text("Dark").tag(WallpaperTone.dark)
                 Text("Light").tag(WallpaperTone.light)
+                Text("OLED").tag(WallpaperTone.oled)
             }
             .pickerStyle(.segmented)
-            .help("Choose a darker or lighter palette")
-            ForEach(WallpaperAdjustment.allCases.filter { $0 != .brightness }, id: \.self) { adjustment in
-                slider(for: adjustment)
+            .help("Choose a palette tone")
+            }
+            ForEach([WallpaperAdjustment.complexity, .symmetry], id: \.self) { slider(for: $0) }
+            rotationSlider
+            slider(for: .saturation)
+            ForEach([WallpaperAdjustment.blur, .grain], id: \.self) { slider(for: $0) }
+            if WallpaperGeneration.supportsGlassPanes(editor.composition.generatorID) {
+                VStack(alignment: .leading) {
+                    HStack { Text("Glass Panes"); Spacer(); Text("\(Int(editor.composition.adjustments.glassPanes))").monospacedDigit() }
+                    Slider(value: Binding(get: { editor.composition.adjustments.glassPanes }, set: { value in
+                        editor.change("Adjust Glass Panes", undo: undo) { $0.adjustments.glassPanes = value }
+                    }), in: 0...80, step: 1) { Text("Glass Panes") } onEditingChanged: { editing in
+                        if editing { adjusting = true; editor.beginInteraction("Adjust Glass Panes") }
+                        else { finishAdjustment() }
+                    }.labelsHidden()
+                }
             }
             Button("Reset Look") {
                 finishAdjustment()
                 editor.change("Reset Look", undo: undo) {
                     $0.setSymmetry(0)
                     $0.adjustments.resetValues()
+                    $0.adjustments.tone = .default
+                    $0.adjustments.glassPanes = 0
+                    $0.framing.rotation = 0
                 }
             }
-            .disabled(WallpaperAdjustment.allCases.filter { $0 != .brightness }.allSatisfy { editor.composition.adjustments[$0] == 0 })
+            .disabled(WallpaperAdjustment.allCases.filter { $0 != .brightness }.allSatisfy { editor.composition.adjustments[$0] == 0 } &&
+                      (editor.composition.adjustments.tone == nil || editor.composition.adjustments.tone == .default) &&
+                      editor.composition.adjustments.glassPanes == 0 && editor.composition.framing.rotation == 0)
             .help("Reset all look values while keeping their locks")
         }
         .padding(16)
         .onDisappear(perform: finishAdjustment)
+    }
+
+    private var rotationSlider: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("Rotation")
+                Spacer()
+                Text("\(Int(editor.composition.framing.rotation))°").monospacedDigit().foregroundStyle(.secondary)
+                Button {
+                    finishAdjustment()
+                    editor.change("Reset Rotation", undo: undo) { $0.framing.rotation = 0 }
+                } label: { Image(systemName: "arrow.counterclockwise") }
+                .buttonStyle(.borderless)
+                .disabled(editor.composition.framing.rotation == 0)
+                .accessibilityLabel("Reset Rotation")
+            }
+            Slider(value: Binding(get: { editor.composition.framing.rotation }, set: { rotation in
+                editor.change("Rotate Artwork", undo: undo) { $0.framing.rotation = rotation }
+            }), in: ArtworkTransform.rotationRange, step: 1) { Text("Rotation") } onEditingChanged: { editing in
+                if editing { adjusting = true; editor.beginInteraction("Rotate Artwork") }
+                else { finishAdjustment() }
+            }.labelsHidden()
+        }
     }
 
     private func slider(for adjustment: WallpaperAdjustment) -> some View {

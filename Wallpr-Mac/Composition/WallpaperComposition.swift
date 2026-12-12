@@ -1,7 +1,8 @@
 import Foundation
 
 enum PrismStyle: String, CaseIterable, Codable, Sendable {
-    case waves, hypernova
+    case waves, hypernova, wavyLines
+    var title: String { self == .wavyLines ? "Wavy Lines" : rawValue.capitalized }
 
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -57,6 +58,7 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
     var contourStyle: ContourStyle
     var prismStyle: PrismStyle = .waves
     var magneticStyle: MagneticStyle = .filaments
+    var deviceFittings = DeviceFittings()
     var brushStrokes: [BrushStroke]
     var objects: [WallpaperObject]?
 
@@ -96,6 +98,7 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         contourStyle = try values.decodeIfPresent(ContourStyle.self, forKey: .contourStyle) ?? .flowing
         prismStyle = try values.decodeIfPresent(PrismStyle.self, forKey: .prismStyle) ?? .waves
         magneticStyle = try values.decodeIfPresent(MagneticStyle.self, forKey: .magneticStyle) ?? .filaments
+        deviceFittings = try values.decodeIfPresent(DeviceFittings.self, forKey: .deviceFittings) ?? DeviceFittings()
         brushStrokes = try values.decodeIfPresent([BrushStroke].self, forKey: .brushStrokes) ?? []
         let decodedObjects = try values.decodeIfPresent([WallpaperObject].self, forKey: .objects)
         objects = generatorID == WallpaperGeneration.prismsID ? nil : decodedObjects?.filter { $0.kind != .removedPrism }
@@ -123,7 +126,7 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         (objects == nil || (objects!.count <= 24 && objects!.allSatisfy(\.isValid) &&
          Set(objects!.map(\.id)).count == objects!.count)) && WallpaperAdjustment.allCases.allSatisfy {
             ($0 == .complexity && WallpaperGeneration.isSpace(generatorID) ? 0...200 : $0.range).contains(adjustments[$0])
-        } && (shapeSelection.shape == nil || shapeSelection.shape == gradient.geometry.shape)
+        } && deviceFittings.isValid && (0...80).contains(adjustments.glassPanes) && (shapeSelection.shape == nil || shapeSelection.shape == gradient.geometry.shape)
     }
 
     mutating func setSymmetry(_ value: Double) {
@@ -270,8 +273,12 @@ struct WallpaperObject: Identifiable, Codable, Equatable, Sendable {
         }
         if generator == WallpaperGeneration.layeredPaperID {
             return (0..<14).map { index in
+                let angle = phase - .pi
+                let offset = 0.035 + Double(index) * 0.0715 - 0.5
                 var item = WallpaperObject(kind: .paperLayer,
-                    center: GradientPoint(x: 0.5, y: 0.035 + Double(index) * 0.0715), radius: 0.32, variant: index)
+                    center: GradientPoint(x: 0.5 - sin(angle) * offset / WallpaperCanvas.aspect,
+                                          y: 0.5 + cos(angle) * offset), radius: 0.32, variant: index)
+                item.rotation = angle * 180 / .pi
                 item.id = stableID(seed: seed, namespace: 6, index: index)
                 return item
             }
@@ -339,6 +346,48 @@ struct ArtworkWarp: Codable, Equatable, Sendable {
     }
 }
 
+/// Independent device adjustments are composed after the shared artwork transform.
+struct DeviceFittings: Codable, Equatable, Sendable {
+    var mac = ArtworkTransform()
+    var iPhone = ArtworkTransform()
+    var iPad = ArtworkTransform()
+
+    subscript(device: WallpaperDevice) -> ArtworkTransform {
+        get {
+            switch device {
+            case .mac: mac
+            case .iPhone: iPhone
+            case .iPadPortrait, .iPadLandscape: iPad
+            }
+        }
+        set {
+            switch device {
+            case .mac: mac = newValue
+            case .iPhone: iPhone = newValue
+            case .iPadPortrait, .iPadLandscape: iPad = newValue
+            }
+        }
+    }
+    var isValid: Bool { mac.isValid && iPhone.isValid && iPad.isValid }
+}
+
+extension WallpaperComposition {
+    func fitted(for device: WallpaperDevice) -> WallpaperComposition {
+        var result = self
+        let fit = deviceFittings[device]
+        let angle = fit.rotation * .pi / 180
+        let cosine = cos(angle), sine = sin(angle)
+        result.framing.x = ArtworkTransform.offsetRange.clamping(fit.x + fit.scale * (framing.x * cosine - framing.y * sine))
+        result.framing.y = ArtworkTransform.offsetRange.clamping(fit.y + fit.scale * (framing.x * sine + framing.y * cosine))
+        result.framing.scale = ArtworkTransform.scaleRange.clamping(fit.scale * framing.scale)
+        var rotation = (framing.rotation + fit.rotation).truncatingRemainder(dividingBy: 360)
+        if rotation > 180 { rotation -= 360 }
+        if rotation < -180 { rotation += 360 }
+        result.framing.rotation = rotation
+        return result
+    }
+}
+
 enum WallpaperAdjustment: String, CaseIterable, Codable, Sendable {
     case brightness
     case saturation
@@ -355,6 +404,7 @@ enum WallpaperTone: String, CaseIterable, Codable, Sendable {
     case `default` = "dark"
     case dark = "darkened"
     case light
+    case oled
 }
 
 struct WallpaperAdjustments: Codable, Equatable, Sendable {
@@ -367,6 +417,7 @@ struct WallpaperAdjustments: Codable, Equatable, Sendable {
     var symmetry = 0.0
     // nil retains the appearance of a previously saved brightness value.
     var tone: WallpaperTone? = nil
+    var glassPanes: Double = 0
 
     init(brightness: Double = 0, saturation: Double = 0, grain: Double = 0,
          locks: Set<WallpaperAdjustment> = [], complexity: Double = 0, blur: Double = 0, symmetry: Double = 0, tone: WallpaperTone? = nil) {
@@ -390,6 +441,7 @@ struct WallpaperAdjustments: Codable, Equatable, Sendable {
         blur = try values.decodeIfPresent(Double.self, forKey: .blur) ?? 0
         symmetry = try values.decodeIfPresent(Double.self, forKey: .symmetry) ?? 0
         tone = try values.decodeIfPresent(WallpaperTone.self, forKey: .tone)
+        glassPanes = try values.decodeIfPresent(Double.self, forKey: .glassPanes) ?? 0
     }
 
     mutating func resetValues() {

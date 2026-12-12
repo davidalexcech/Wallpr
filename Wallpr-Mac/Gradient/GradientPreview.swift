@@ -16,6 +16,7 @@ struct GradientPreview: View {
         let adjustments: WallpaperAdjustments
         let viewport: WallpaperSize
         let sampleSize: WallpaperSize
+        let refine: Bool
         let generatorID: String
         let warp: ArtworkWarp
         let extraWarps: [ArtworkWarp]
@@ -39,7 +40,7 @@ struct GradientPreview: View {
         let divisor = (max(viewport.width, viewport.height) - 1) / limit + 1
         return Request(gradient: composition.gradient, framing: composition.framing,
                        adjustments: adjustments, viewport: viewport,
-                       sampleSize: viewport.downsampled(by: divisor), generatorID: composition.generatorID,
+                       sampleSize: viewport.downsampled(by: divisor), refine: !isThumbnail && !isEditing, generatorID: composition.generatorID,
                        warp: composition.warp, extraWarps: composition.extraWarps, waveStyle: composition.waveStyle, contourStyle: composition.contourStyle, brushStrokes: composition.brushStrokes, objects: composition.objects, prismStyle: composition.prismStyle, magneticStyle: composition.magneticStyle)
     }
 
@@ -87,6 +88,25 @@ struct GradientPreview: View {
             try Task.checkCancellation()
             image = result
             failed = false
+            if request.refine && request.sampleSize != request.viewport {
+                // Show the responsive draft first, then refine at native resolution on Metal.
+                try await Task.sleep(nanoseconds: 350_000_000)
+                let full = Task.detached(priority: .utility) { () throws -> CGImage? in
+                    guard GradientGPU.isAvailable else { return nil }
+                    return try GradientRenderer.image(for: request.gradient,
+                        width: request.viewport.width, height: request.viewport.height,
+                        framing: request.framing, adjustments: request.adjustments, viewport: request.viewport,
+                        generatorID: request.generatorID, warp: request.warp, extraWarps: request.extraWarps,
+                        waveStyle: request.waveStyle, contourStyle: request.contourStyle,
+                        brushStrokes: request.brushStrokes, objects: request.objects,
+                        prismStyle: request.prismStyle, magneticStyle: request.magneticStyle, backend: .gpu)
+                }
+                let refined: CGImage? = try await withTaskCancellationHandler {
+                    try await full.value
+                } onCancel: { full.cancel() }
+                try Task.checkCancellation()
+                if let refined { image = refined }
+            }
             if isThumbnail {
                 Self.thumbnailCache.removeAll { $0.request == request }
                 Self.thumbnailCache.append((request, result))
@@ -97,7 +117,7 @@ struct GradientPreview: View {
         } catch is CancellationError {
             return
         } catch {
-            if !Task.isCancelled { failed = true }
+            if !Task.isCancelled && image == nil { failed = true }
         }
     }
 }

@@ -22,7 +22,7 @@ enum GradientGPUChecks {
         let bend = ArtworkWarp(center: GradientPoint(x: 0.4, y: 0.6), dx: 0.04, dy: -0.03)
         let look = WallpaperAdjustments(saturation: 17, grain: 23, complexity: 56, symmetry: 20, tone: .light)
         for (number, id) in generators.enumerated() {
-            let styles: [WaveStyle] = id == WallpaperGeneration.wavesID || id == WallpaperGeneration.causticsID ? WaveStyle.allCases : [.flowing]
+            let styles: [WaveStyle] = id == WallpaperGeneration.wavesID || id == WallpaperGeneration.causticsID || id == WallpaperGeneration.layeredPaperID ? WaveStyle.allCases : [.flowing]
             for shape in [GradientShapeSelection.linear, .radial, .angular] {
                 let wallpaper = GradientGenerator.generate(seed: UInt64(222 + number), selection: shape)
                 for style in styles {
@@ -54,6 +54,21 @@ enum GradientGPUChecks {
                     }
                 }
             }
+        }
+        var glassLook = WallpaperAdjustments(blur: 45, tone: .default)
+        glassLook.glassPanes = 12
+        let glassWallpaper = GradientGenerator.generate(seed: 472, selection: .radial)
+        let glassTransform = ArtworkTransform(rotation: 27)
+        func glass(_ backend: GradientRenderer.Backend) throws -> Data {
+            let image = try GradientRenderer.image(for: glassWallpaper, width: 160, height: 128,
+                framing: glassTransform, adjustments: glassLook, backend: backend)
+            guard let data = image.dataProvider?.data else { throw Failure(description: "Missing glass pixels") }
+            return data as Data
+        }
+        let cpuGlass = try glass(.cpu), gpuGlass = try glass(.gpu)
+        let glassError = zip(cpuGlass, gpuGlass).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+        guard Double(glassError) / Double(cpuGlass.count) < 0.3 else {
+            throw Failure(description: "Metal parity failed for rotated post-blur glass")
         }
         // Extreme detail, symmetry, seed, and transform values exercise precision and hard bands.
         for id in generators {
