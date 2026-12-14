@@ -147,9 +147,17 @@ actor WallpaperLibrary {
     }
 
     func recordGeneration(_ composition: WallpaperComposition, action: String) throws {
-        guard composition.isValid else { throw LibraryError.invalidComposition }
+        try recordGenerations([(composition, action)])
+    }
+
+    func recordGenerations(_ generations: [(WallpaperComposition, String)]) throws {
+        guard !generations.isEmpty else { return }
+        guard generations.allSatisfy({ $0.0.isValid }) else { throw LibraryError.invalidComposition }
         var items = try history()
-        items.insert(HistoryWallpaper(id: UUID(), action: action, generatedAt: .now, composition: composition), at: 0)
+        let additions = generations.map { composition, action in
+            HistoryWallpaper(id: UUID(), action: action, generatedAt: .now, composition: composition)
+        }
+        items.insert(contentsOf: additions.reversed(), at: 0)
         try write(HistoryArchive(entries: items), to: historyFile)
     }
 
@@ -181,7 +189,7 @@ actor WallpaperLibrary {
         }
         let decoder = JSONDecoder()
         let version = try decoder.decode(Version.self, from: data).version
-        guard (1...19).contains(version) else { throw LibraryError.unsupportedVersion(version) }
+        guard (1...21).contains(version) else { throw LibraryError.unsupportedVersion(version) }
         return try decoder.decode(type, from: data)
     }
 
@@ -193,6 +201,8 @@ actor WallpaperLibrary {
 
     private static func archiveVersion(for composition: WallpaperComposition) -> Int {
         let look = composition.adjustments
+        if look.grainUsesExpandedRange || composition.generatorID == WallpaperGeneration.orbID { return 21 }
+        if look.toneIsPaletteFilter { return 20 }
         if composition.deviceFittings != DeviceFittings() || composition.prismStyle == .wavyLines { return 19 }
         if look.glassPanes > 0 || look.tone == .oled || (composition.generatorID == WallpaperGeneration.layeredPaperID && composition.waveStyle != .flowing) { return 18 }
         if (WallpaperGeneration.isSpace(composition.generatorID) && look.complexity > 100) ||

@@ -2,7 +2,6 @@ import AppKit
 import SwiftUI
 
 struct ContentView: View {
-    @Environment(\.colorScheme) private var appearance
     @Environment(\.openWindow) private var openWindow
     @Environment(\.undoManager) private var undo
     @StateObject private var editor = WallpaperEditor(drafts: .shared)
@@ -15,22 +14,22 @@ struct ContentView: View {
     @State private var savedName = ""
     @State private var saveError: String?
     @State private var sidebarTab = SidebarTab.generators
+    @State private var generatorSearch = ""
+    @State private var collapsedSearchCategories: Set<WallpaperGeneratorCategory> = []
+    @State private var expandedGeneratorCategories: Set<WallpaperGeneratorCategory> = [.colorAndForm]
+    @FocusState private var focusedGenerator: String?
     private enum SidebarTab: String, CaseIterable { case generators, history, library }
 
     var body: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
-                    sidebarButton(.generators, symbol: "square.grid.2x2", label: "Generators")
-                    sidebarButton(.history, symbol: "clock.arrow.circlepath", label: "History")
-                    sidebarButton(.library, symbol: "square.stack", label: "Library")
+                    sidebarButton(.generators, label: "Generators", symbol: "square.grid.2x2")
+                    sidebarButton(.history, label: "History", symbol: "clock.arrow.circlepath")
+                    sidebarButton(.library, label: "Library", symbol: "square.stack")
                 }.padding(8)
                 if sidebarTab == .generators {
-                    List {
-                        Section("Generators") {
-                            ForEach(WallpaperGeneration.definitions, id: \.id) { generator in generatorRow(generator) }
-                        }
-                    }.listStyle(.sidebar)
+                    generatorGallery
                 } else {
                     HStack {
                         Button(sidebarTab == .history ? "Open History…" : "Open Library…") {
@@ -50,7 +49,7 @@ struct ContentView: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 158, ideal: 180, max: 226)
+            .navigationSplitViewColumnWidth(min: 210, ideal: 270, max: 360)
         } detail: {
             EditorCanvas(editor: editor, previewDevice: $previewDevice,
                          exportBusy: export.isBusy, exportDevice: requestDeviceExport,
@@ -104,12 +103,10 @@ struct ContentView: View {
         .task {
             await editor.restoreDraft()
             guard !Task.isCancelled else { return }
-            if editor.composition.adjustments.tone == nil {
-                editor.change("Set Tone", undo: nil) {
-                    $0.adjustments.tone = $0.adjustments.brightness < 0 ? .default : .light
-                }
-            }
+            expandSelectedGeneratorCategory()
         }
+        .onChange(of: editor.composition.generatorID) { _, _ in expandSelectedGeneratorCategory() }
+        .onChange(of: generatorSearch) { _, _ in collapsedSearchCategories.removeAll() }
         .safeAreaInset(edge: .bottom, spacing: 0) { WallpaperExportStatus(session: export) }
         .alert("Save to Library", isPresented: $showsSave) {
             TextField("Wallpaper Name", text: $savedName)
@@ -151,10 +148,10 @@ struct ContentView: View {
         }
     }
 
-    private func sidebarButton(_ tab: SidebarTab, symbol: String, label: String) -> some View {
+    private func sidebarButton(_ tab: SidebarTab, label: String, symbol: String) -> some View {
         Button { withAnimation(.easeInOut(duration: 0.18)) { sidebarTab = tab } } label: {
-            Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 40)
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 36)
                 .foregroundStyle(sidebarTab == tab ? Color.accentColor : Color.primary)
                 .background(sidebarTab == tab ? Color.accentColor.opacity(0.16) : .clear, in: Capsule())
                 .contentShape(Capsule())
@@ -162,32 +159,110 @@ struct ContentView: View {
          .accessibilityAddTraits(sidebarTab == tab ? .isSelected : [])
     }
 
-    private func generatorRow(_ generator: WallpaperGeneratorDefinition) -> some View {
-        let id = generator.id
-        let selected = editor.composition.generatorID == id
-        return Button {
-            editor.switchGenerator(to: id, undo: undo)
-        } label: {
-            HStack {
-                Label(generator.name, systemImage: generator.symbol)
-                if generator.isBeta {
-                    Spacer(minLength: 4)
-                    Text("Beta").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                        .accessibilityLabel("Beta")
+    private var generatorGallery: some View {
+        let query = generatorSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = WallpaperGeneration.definitions.filter {
+            query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
+            $0.category.rawValue.localizedCaseInsensitiveContains(query)
+        }
+        return VStack(spacing: 0) {
+        TextField("Search generators", text: $generatorSearch)
+            .textFieldStyle(.roundedBorder)
+            .accessibilityLabel("Search generators")
+            .padding(.horizontal, 10).padding(.top, 8)
+        if matching.isEmpty {
+            ContentUnavailableView.search(text: generatorSearch)
+        } else {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Generators").font(.headline)
+                    Text("New Wallpaper refreshes the gallery")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 2).padding(.bottom, 2)
+
+                ForEach(WallpaperGeneratorCategory.allCases) { category in
+                    let items = matching.filter { $0.category == category }
+                    if !items.isEmpty {
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { query.isEmpty ? expandedGeneratorCategories.contains(category) : !collapsedSearchCategories.contains(category) },
+                        set: { expanded in
+                            if query.isEmpty {
+                                if expanded { expandedGeneratorCategories.insert(category) }
+                                else { expandedGeneratorCategories.remove(category) }
+                            } else {
+                                if expanded { collapsedSearchCategories.remove(category) }
+                                else { collapsedSearchCategories.insert(category) }
+                            }
+                        }
+                    )) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 10) {
+                            ForEach(items, id: \.id) { generator in generatorCard(generator) }
+                        }
+                        .padding(.top, 8)
+                    } label: {
+                        HStack {
+                            Text(category.rawValue).font(.subheadline.weight(.semibold))
+                            Spacer(minLength: 4)
+                            Text("\(items.count)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    }
                 }
             }
-                .foregroundStyle(appearance == .dark ? Color(white: 0.92) : Color(white: 0.15))
+            .padding(.horizontal, 10).padding(.vertical, 12)
+        }
+        .accessibilityLabel("Generator gallery")
+        }
+        }
+    }
+
+    private func generatorCard(_ generator: WallpaperGeneratorDefinition) -> some View {
+        let selected = editor.composition.generatorID == generator.id
+        return Button {
+            editor.selectGalleryGenerator(to: generator.id, undo: undo)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                if let candidate = editor.gallery[generator.id] {
+                    GradientPreview(composition: candidate, isEditing: false, isThumbnail: true)
+                        .aspectRatio(1, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .accessibilityHidden(true)
+                } else {
+                    RoundedRectangle(cornerRadius: 7).fill(.quaternary).aspectRatio(1, contentMode: .fit)
+                }
+                HStack(spacing: 3) {
+                    Text(generator.name).lineLimit(1).minimumScaleFactor(0.82)
+                    if generator.isBeta { Text("Beta").font(.caption2).foregroundStyle(.secondary) }
+                }
+                .font(.caption.weight(.medium))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            }
+            .padding(5)
+            .background(selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(selected || focusedGenerator == generator.id ? Color.accentColor : Color.clear,
+                                  lineWidth: selected ? 2 : 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .fontWeight(.medium)
+        .focused($focusedGenerator, equals: generator.id)
+        .disabled(editor.gallery[generator.id] == nil || editor.isEditing)
+        .help(selected ? "Current generator: \(generator.name)" : "Open \(generator.name)")
+        .accessibilityLabel(generator.name)
+        .accessibilityValue(selected ? "Selected" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .listRowBackground(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(selected ? Color.accentColor.opacity(appearance == .dark ? 0.25 : 0.13) : Color.clear)
-                .padding(.horizontal, 4)
-        )
+    }
+
+    private func expandSelectedGeneratorCategory() {
+        if let category = WallpaperGeneration.definition(for: editor.composition.generatorID)?.category {
+            expandedGeneratorCategories.insert(category)
+        }
     }
 
     private func generationAction(_ action: WallpaperGenerationAction) -> some View {

@@ -7,8 +7,8 @@
 ## Verification
 
 - [ ] `bash scripts/test-gradient.sh` for rendering, editing, library, or export changes
-- [ ] `bash scripts/test-history.sh` for legacy import changes
-- [ ] Release build for app changes, using the [build recipe](https://github.com/davidalexcech/Wallpr/blob/main/.agents/skills/macos-build-test/SKILL.md)
+- [ ] `bash scripts/test-history.sh` for legacy history decoding changes
+- [ ] `bash scripts/build-dev.sh` for app changes
 - [ ] Relevant manual checks, including keyboard access and light and dark appearances for UI changes
 
 [Record commands, results, macOS version, and any checks not performed.]

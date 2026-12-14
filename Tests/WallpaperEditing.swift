@@ -6,7 +6,9 @@ enum WallpaperEditing {
         let composition = try checkStopEdits()
         try checkRendering(composition)
         try checkGeneratorCatalog()
+        try checkPlanetCreation(composition)
         try checkGenerationActions(composition)
+        try await checkGeneratorGallery(composition)
         try await checkUndo(composition)
         try await checkLibrary(composition)
         try await checkDraft(composition)
@@ -20,6 +22,24 @@ enum WallpaperEditing {
         print("Passed stop and palette editing, framing, adjustments, grouped undo, and library round trip")
     }
 
+    private static func checkPlanetCreation(_ composition: WallpaperComposition) throws {
+        func count(_ complexity: Double, seed: UInt64 = 0) -> Int {
+            WallpaperObject.generated(for: WallpaperGeneration.planetsID, seed: seed, symmetry: 0,
+                                      creationComplexity: complexity)?.count ?? 0
+        }
+        try check(count(42) == 1 && count(43) == 2 && count(78) == 2 && count(79) == 3 && count(79, seed: 1) == 2,
+                  "Planet creation respects complexity thresholds and seed eligibility")
+        try check(WallpaperObject.generated(for: WallpaperGeneration.planetsID, seed: 2, symmetry: 0)?.count == 3,
+                  "Legacy objectless compositions retain their seed-based layout")
+        var source = composition
+        source.adjustments.complexity = 79
+        var planets = try require(WallpaperGeneration.switching(source, to: WallpaperGeneration.planetsID, seed: 0))
+        let objects = planets.objects
+        planets.adjustments.complexity = 0
+        try check(objects?.count == 3 && planets.objects == objects,
+                  "Changing complexity after creation preserves planet objects and edits")
+    }
+
     private static func checkGeneratorCatalog() throws {
         let definitions = WallpaperGeneration.definitions
         let ids = definitions.map(\.id)
@@ -29,16 +49,71 @@ enum WallpaperEditing {
             try check(WallpaperGeneration.definition(for: id)?.isBeta == false, "\(id) has completed Beta review")
         }
         try check(ids == WallpaperGeneration.generators.map(\.id), "Every catalog entry supports generation")
+        try check(Set(definitions.map(\.category)) == Set(WallpaperGeneratorCategory.allCases),
+                  "Every gallery category has generators")
         for definition in definitions {
-            try check(!definition.name.isEmpty && !definition.symbol.isEmpty, "Generator presentation is complete")
+            try check(!definition.name.isEmpty, "Generator presentation is complete")
             try check(WallpaperGeneration.name(for: definition.id) == definition.name, "Catalog names are consistent")
             try check((definition.sample == nil) == (definition.id == GradientGenerator.id),
                       "Every patterned generator supplies a sampler")
-            try check((1...12).contains(definition.minimumArchiveVersion), "Generator archive version is supported")
+            try check((1...21).contains(definition.minimumArchiveVersion), "Generator archive version is supported")
         }
         try check(WallpaperGeneration.name(for: "unknown-generator") == "Gradient" &&
                   WallpaperGeneration.pattern(for: "unknown-generator") == nil,
                   "Unknown saved identifiers retain their fallback behavior")
+    }
+
+    @MainActor
+    private static func checkGeneratorGallery(_ composition: WallpaperComposition) async throws {
+        let editor = WallpaperEditor(composition: composition)
+        let expectedIDs = Set(WallpaperGeneration.definitions.map(\.id))
+        let firstRound = editor.gallery
+        try check(Set(firstRound.keys) == expectedIDs && firstRound[composition.generatorID] == composition,
+                  "A gallery round contains the current design and a candidate for every generator")
+        try check(firstRound == WallpaperGeneration.gallery(from: composition), "Gallery candidates are deterministic")
+        let selected = try require(firstRound[WallpaperGeneration.wavesID])
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        editor.selectGalleryGenerator(to: WallpaperGeneration.wavesID, undo: undo)
+        undo.endUndoGrouping()
+        try check(editor.composition == selected && editor.gallery == firstRound,
+                  "Selecting a gallery preview opens its exact composition and keeps the round stable")
+        let alternate = try require(firstRound[WallpaperGeneration.auroraID])
+        undo.beginUndoGrouping()
+        editor.selectGalleryGenerator(to: WallpaperGeneration.auroraID, undo: undo)
+        undo.endUndoGrouping()
+        try check(editor.composition == alternate && editor.gallery == firstRound,
+                  "Other cards continue to open the designs originally shown")
+        undo.undo()
+        try check(editor.composition == selected && editor.gallery == firstRound, "Undo restores the gallery round")
+        undo.redo()
+        try check(editor.composition == alternate && editor.gallery == firstRound, "Redo restores the chosen preview")
+        editor.generate(.newWallpaper, undo: nil, seed: 874)
+        let refreshed = editor.gallery
+        try check(refreshed == WallpaperGeneration.gallery(from: editor.composition) && refreshed != firstRound &&
+                  refreshed[editor.composition.generatorID] == editor.composition,
+                  "New Wallpaper creates a new gallery round")
+        editor.beginInteraction("Adjust Detail")
+        editor.change("Adjust Detail", undo: nil) { $0.adjustments.complexity = 47 }
+        try check(editor.gallery == refreshed, "Interactive edits defer gallery updates")
+        editor.endInteraction(undo: nil)
+        try check(editor.gallery == WallpaperGeneration.gallery(from: editor.composition),
+                  "Finishing an edit updates the gallery using the final design")
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let drafts = WallpaperDrafts(library: WallpaperLibrary(directory: directory))
+        let savedEditor = WallpaperEditor(composition: composition, drafts: drafts)
+        await savedEditor.restoreDraft()
+        let preview = try require(savedEditor.gallery[WallpaperGeneration.planetsID])
+        savedEditor.selectGalleryGenerator(to: WallpaperGeneration.planetsID, undo: nil)
+        await drafts.flush()
+        let library = WallpaperLibrary(directory: directory)
+        let restored = try await library.active()
+        let history = try await library.history()
+        try check(restored == preview && history.first?.composition == preview && history.first?.action == "Change Generator",
+                  "Gallery selection saves and records the exact preview")
     }
 
     private static func checkGenerationActions(_ composition: WallpaperComposition) throws {
@@ -68,7 +143,8 @@ enum WallpaperEditing {
             try check(colors.count == currentColors.count && colors != currentColors, "New Colors samples a different palette")
             var restored = recolored
             restored.gradient.stops = source.gradient.stops
-            try check(restored == source, "New Colors preserves the seed, geometry, look, and selection")
+            restored.adjustments = source.adjustments
+            try check(restored == source && recolored.adjustments.toneIsPaletteFilter, "New Colors preserves the seed, geometry, and selection and adopts palette filtering")
             try check(recolored.gradient.stops.map(\.position) == source.gradient.stops.map(\.position) &&
                       recolored.gradient.stops.map(\.id) == source.gradient.stops.map(\.id),
                       "New Colors preserves custom positions and stop identities")
@@ -108,7 +184,9 @@ enum WallpaperEditing {
         locked.adjustments = WallpaperAdjustments(saturation: 17, grain: 31, locks: [.grain, .complexity, .blur, .symmetry],
                                                   complexity: 42, blur: 26, symmetry: 63, tone: .light)
         let lockedNext = try require(WallpaperGeneration.result(of: .newWallpaper, from: locked, seed: 891))
-        try check(lockedNext.adjustments == locked.adjustments, "Generation preserves tone, color, and locked detail controls")
+        var expectedLocked = locked.adjustments
+        expectedLocked.toneIsPaletteFilter = true
+        try check(lockedNext.adjustments == expectedLocked, "Generation preserves tone, color, and locked detail controls")
         var unlocked = locked
         unlocked.adjustments.locks = []
         let randomFirst = try require(WallpaperGeneration.result(of: .newWallpaper, from: unlocked, seed: 891))
@@ -555,20 +633,20 @@ enum WallpaperEditing {
         let restoredOldLayer = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: legacyEncoded))
         try check(restoredOldLayer.contourStyle == .legacyLayered, "Previously saved layered contours open as legacy")
 
-        let futureArchive = Data(#"{"version":20}"#.utf8)
+        let futureArchive = Data(#"{"version":22}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.save(composition, named: "Future")
             throw Failure(description: "An unsupported library version was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(22) {}
         do {
             _ = try await library.duplicate(original.id)
             throw Failure(description: "An unsupported library version was duplicated")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(22) {}
         do {
             _ = try await library.delete(UUID())
             throw Failure(description: "An unsupported library version was modified")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(22) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected save leaves the library file intact")
     }
 
@@ -599,12 +677,12 @@ enum WallpaperEditing {
 
         await reopenedDrafts.flush()
         let file = directory.appending(path: "active-wallpaper.json")
-        let futureArchive = Data(#"{"version":20}"#.utf8)
+        let futureArchive = Data(#"{"version":22}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.saveActive(edited)
             throw Failure(description: "An unsupported active wallpaper was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(22) {}
         try check(Data(contentsOf: file) == futureArchive, "A new draft leaves an unsupported saved draft intact")
     }
 
@@ -630,13 +708,18 @@ enum WallpaperEditing {
         try check(history.map(\.action) == ["Change Generator", "New Colors", "New Variation", "New Wallpaper"],
                   "History identifies each generation action")
         try check(Set(history.map(\.id)).count == history.count, "History entries have unique identities")
+        try await library.recordGenerations([(variation, "First"), (colors, "Second"), (switched, "Third")])
+        let batched = try await library.history()
+        try check(Array(batched.prefix(3)).map(\.action) == ["Third", "Second", "First"],
+                  "A batch preserves generation order with the newest entry first")
+        try check(Array(batched.dropFirst(3)) == history, "A batch preserves existing history")
         let file = directory.appending(path: "generation-history.json")
-        let futureArchive = Data(#"{"version":20}"#.utf8)
+        let futureArchive = Data(#"{"version":22}"#.utf8)
         try futureArchive.write(to: file)
         do {
             try await library.recordGeneration(composition, action: "New Wallpaper")
             throw Failure(description: "An unsupported history was overwritten")
-        } catch WallpaperLibrary.LibraryError.unsupportedVersion(20) {}
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(22) {}
         try check(Data(contentsOf: file) == futureArchive, "A rejected generation leaves newer history intact")
     }
 
@@ -668,6 +751,33 @@ enum WallpaperEditing {
         older.removeValue(forKey: "brushStrokes")
         let decoded = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: older))
         try check(decoded.brushStrokes.isEmpty, "Older compositions open without brush strokes")
+        var filtered = composition
+        filtered.adjustments.tone = .oled
+        filtered.adjustments.toneIsPaletteFilter = true
+        try await library.saveActive(filtered)
+        let restoredFilter = try await library.active()
+        let filterArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("active-wallpaper.json"))) as? [String: Any])
+        try check(restoredFilter == filtered && filterArchive["version"] as? Int == 20,
+                  "Palette filters survive reopening in a protected archive version")
+        var legacyJSON = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(filtered)) as? [String: Any])
+        var oldLook = try require(legacyJSON["adjustments"] as? [String: Any])
+        oldLook.removeValue(forKey: "toneIsPaletteFilter")
+        oldLook.removeValue(forKey: "grainUsesExpandedRange")
+        legacyJSON["adjustments"] = oldLook
+        let oldComposition = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: legacyJSON))
+        try check(!oldComposition.adjustments.toneIsPaletteFilter, "Old archives retain their tone rendering")
+        let cleanOLED = WallpaperGeneration.randomizedLook(seed: 812, preserving: filtered.adjustments)
+        try check(cleanOLED.grain == 0, "OLED generation starts without grain that brightens black pixels")
+        var orb = filtered
+        orb.generatorID = WallpaperGeneration.orbID
+        orb.adjustments.grain = 100
+        orb.adjustments.grainUsesExpandedRange = true
+        try await library.saveActive(orb)
+        let restoredOrb = try await library.active()
+        let orbArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("active-wallpaper.json"))) as? [String: Any])
+        try check(restoredOrb == orb && orbArchive["version"] as? Int == 21,
+                  "Orb and expanded grain survive reopening in a protected archive version")
+        try check(!oldComposition.adjustments.grainUsesExpandedRange, "Old archives retain the original grain response")
         let legacyTone = try JSONDecoder().decode(WallpaperTone.self, from: Data(#""dark""#.utf8))
         try check(legacyTone == .default, "Previously saved Dark tone retains its rendering")
         let color = GradientColor(red: 0.2, green: 0.3, blue: 0.4)

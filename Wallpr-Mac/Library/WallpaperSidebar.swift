@@ -107,7 +107,8 @@ struct WallpaperSidebar: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 4)).accessibilityHidden(true)
                             VStack(alignment: .leading) {
                                 Text(item.name).lineLimit(1)
-                                Text(item.date.formatted(date: .abbreviated, time: .omitted)).font(.caption2).foregroundStyle(.secondary)
+                                Text("\(item.detail) · \(item.date.formatted(date: .abbreviated, time: .omitted))")
+                                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)

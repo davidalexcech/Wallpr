@@ -22,7 +22,7 @@ struct EditorCanvas: View {
 
     private var displayedComposition: WallpaperComposition {
         var composition = editor.composition
-        if let previewPalette { composition.gradient.stops = previewPalette }
+        if let previewPalette { GradientPalette.apply(previewPalette, to: &composition) }
         return composition
     }
 

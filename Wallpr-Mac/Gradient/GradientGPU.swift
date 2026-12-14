@@ -58,6 +58,7 @@ enum GradientGPU {
     private static func mode(for id: String) -> UInt32? {
         switch id {
         case GradientGenerator.id: 0
+        case WallpaperGeneration.orbID: 13
         case WallpaperGeneration.wavesID: 1
         case WallpaperGeneration.causticsID: 2
         case WallpaperGeneration.prismsID: 3
@@ -171,7 +172,7 @@ enum GradientGPU {
         let crop = viewport.canvasCrop
         let angle = framing.rotation * .pi / 180
         let brightness: Double
-        switch adjustments.tone {
+        switch adjustments.toneIsPaletteFilter ? .default : adjustments.tone {
         case .light: brightness = 12
         case .dark: brightness = -15
         case .oled: brightness = 0
@@ -183,10 +184,10 @@ enum GradientGPU {
                                Float(framing.x), Float(framing.y), Float(1 / framing.scale),
                                Float(cos(angle)), Float(sin(angle)), Float(adjustments.complexity / 100),
                                Float(adjustments.symmetry / 100), Float(Double(wallpaper.seed % 10_000) / 10_000 * 2 * .pi),
-                               Float(adjustments.blur == 0 ? adjustments.grain * 0.28 : 0), 0, 0, 0, 0, 0, 0,
+                               Float(adjustments.blur == 0 ? adjustments.grainAmount : 0), 0, 0, 0, 0, 0, 0,
                                Float(adjustments.saturation), Float(brightness),
                                Float(crop.width / Double(width)), Float(crop.height / Double(height)),
-                               Float(generatorID == WallpaperGeneration.dichroicFilmID ? (adjustments.tone == .dark ? 1 : adjustments.tone == .light ? 2 : adjustments.tone == .oled ? 3 : 0) : 0),
+                               Float(!adjustments.toneIsPaletteFilter && generatorID == WallpaperGeneration.dichroicFilmID ? (adjustments.tone == .dark ? 1 : adjustments.tone == .light ? 2 : adjustments.tone == .oled ? 3 : 0) : 0),
                                Float(variation.x), Float(variation.y), Float(variation.z), Float(variation.w)]
         let shape: UInt32
         switch wallpaper.geometry {

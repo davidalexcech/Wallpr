@@ -48,9 +48,11 @@ final class WallpaperDrafts: ObservableObject {
         guard historyWriter == nil else { return }
         historyWriter = Task {
             while !pendingHistory.isEmpty {
-                let (snapshot, action) = pendingHistory.removeFirst()
+                // Drain in batches so removing each entry does not shift the remaining queue.
+                let batch = pendingHistory
+                pendingHistory.removeAll(keepingCapacity: true)
                 do {
-                    try await library.recordGeneration(snapshot, action: action)
+                    try await library.recordGenerations(batch)
                     NotificationCenter.default.post(name: .wallpaperHistoryChanged, object: nil)
                 } catch {
                     errorMessage = "Wallpr couldn’t save generation history. \(error.localizedDescription)"

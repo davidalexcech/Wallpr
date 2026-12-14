@@ -1,6 +1,6 @@
 # Gradient Studio prototype reference
 
-Use the [Wallpr implementation plan](../docs/IMPLEMENTATION-PLAN.md) for upcoming work. This reference records prototype behavior and the import baseline.
+This reference records prototype behavior and the legacy history decoding baseline. See the [code guide](../docs/ARCHITECTURE.md) for the current app.
 
 ## Prototype inventory
 
@@ -21,10 +21,10 @@ Original archive SHA-256 — `244fae2c5d8047303352d48269bb2f497ffa74abb0c066e6ae
 
 - [x] Inventory workflows, formats, dependencies, background work and asset attribution.
 - [x] Capture sanitized expected output with the original Python loader. The baseline uses NumPy 2.5.5 and Pillow 13.0.0 with its WebP encoder available.
-- [x] Use a read-only file picker. Swift compares every represented setting and the input file bytes on repeated imports.
+- [x] Compare every represented setting and the input file bytes on repeated decoding. The legacy history browser and its file picker were subsequently removed; the decoder and compatibility checks remain.
 - [x] Compare complete, empty and mixed histories, invalid rows, active IDs, locks, duplicate IDs, defaults, bounds, transform edits, and codec fallback.
 - [x] Check native errors for bad JSON, invalid root shape, unsupported versions, missing files and the 8 MiB input limit. Python treats corrupt files and missing files as empty and ignores the version field. Wallpr surfaces errors and accepts absent version markers for older inputs.
-- [ ] Complete a clean-install migration smoke test with a representative copied legacy profile. The macOS 14 portion was waived at the user's request.
+- A clean-install migration smoke test requires a future import workflow; there is currently no legacy import UI. The macOS 14 portion was previously waived at the user's request.
 
 ## Reproduce the baseline
 
@@ -40,7 +40,7 @@ To run the legacy app, extract the archive to a separate local folder, then run 
 
 ## Prototype style reference
 
-All fifteen prototype styles have native interpretations, but those implementations use a shared gradient payload and do not yet reproduce every prototype layer or object-editing capability. This table describes the prototype, not a guarantee of native behavior. See the [implementation plan](../docs/IMPLEMENTATION-PLAN.md) for outstanding work.
+The prototype had fifteen styles. Native interpretations use a shared gradient payload and do not reproduce every prototype layer or object-editing capability; Orbits was removed from the native catalog. This table describes the prototype, not a guarantee of native behavior.
 
 | Style | Visual behavior and Complexity response | Individual editing |
 | --- | --- | --- |

@@ -4,7 +4,7 @@
 
 - [ ] Set the app version and build number in the Xcode project. Update the changelog and a versioned file in `docs/releases/`.
 - [ ] Test the app and confirm the exact revision and destination for the authorized push. Push `main` and the matching version tag.
-- [ ] Check the tagged CI run. Download the app ZIP and SHA-256 file. Verify the checksum, Apple silicon binary, minimum system version, and signature. Record the tested OS and launch result.
+- [ ] Check the tagged CI run and download its preview artifact (the app ZIP and SHA-256 file). Verify the checksum, Apple silicon binary, minimum system version, and signature. Record the tested OS and launch result. CI artifacts are ad hoc signed previews, not notarized public releases.
 
 ## Draft and publish
 

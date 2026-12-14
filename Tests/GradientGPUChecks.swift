@@ -11,7 +11,7 @@ enum GradientGPUChecks {
             return
         }
         guard GradientGPU.isAvailable else { throw Failure(description: "Metal device exists but the compute pipeline did not load") }
-        let generators = [GradientGenerator.id, WallpaperGeneration.wavesID, WallpaperGeneration.causticsID,
+        let generators = [GradientGenerator.id, WallpaperGeneration.orbID, WallpaperGeneration.wavesID, WallpaperGeneration.causticsID,
                           WallpaperGeneration.prismsID, WallpaperGeneration.liquidInkID,
                           WallpaperGeneration.liquidMetalID, WallpaperGeneration.dichroicFilmID,
                           WallpaperGeneration.contoursID, WallpaperGeneration.layeredPaperID,

@@ -349,6 +349,26 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
             }
         }
         direct = min(direct, 1.0f);
+    } else if (mode == 13) {
+        float radius = 0.355f + 0.015f * (p[24] - 0.5f);
+        float2 q = (point - 0.5f) / radius;
+        float distance = length(q);
+        float halo = exp(-max(0.0f, distance - 1) * 6) * 0.20f;
+        float3 background = float3(0.018f, 0.030f, 0.064f) + float3(0.015f, 0.34f, 0.47f) * halo;
+        float vertical = clamp((q.y + 1) * 0.5f, 0.0f, 1.0f);
+        float3 glass = mix(float3(0.20f, 0.91f, 0.67f), float3(0.01f, 0.69f, 0.87f), smoothstep(0.05f, 0.58f, vertical + q.x * 0.12f));
+        glass = mix(glass, float3(0.035f, 0.20f, 0.75f), smoothstep(0.42f, 0.98f, vertical + q.x * 0.10f));
+        float curve = q.y + 0.28f * q.x - (0.16f + complexity * 0.13f) * sin(q.x * 2.8f + phase * 0.20f);
+        float first = smoothstep(-0.15f, -0.10f, curve), second = smoothstep(0.38f, 0.43f, curve);
+        glass = mix(glass, glass * float3(0.60f, 0.86f, 1.03f) + float3(0.02f, 0.035f, 0.10f), first * 0.48f);
+        glass = mix(glass, glass * float3(0.56f, 0.77f, 1.05f), second * 0.38f);
+        float seams = exp(-abs(curve + 0.125f) * 72) * 0.22f + exp(-abs(curve - 0.405f) * 72) * 0.19f;
+        float rim = exp(-abs(distance - 0.985f) * 45) * 0.34f;
+        float2 lightPoint = q + float2(0.45f, 0.63f);
+        float softLight = exp(-dot(lightPoint, lightPoint) * 3.2f) * 0.22f;
+        float depth = 0.75f + 0.25f * sqrt(max(0.0f, 1 - min(1.0f, distance * distance)));
+        glass = glass * depth + float3(0.56f, 0.96f, 1.0f) * (seams + rim + softLight);
+        direct = clamp(mix(background, glass, 1 - smoothstep(0.995f, 1.005f, distance)), 0.0f, 1.0f);
     } else if (mode == 6) {
         float2 q = point - 0.5f;
         float fold = q.y + 0.22f * sin(q.x * 3.1f + phase) * (1 - symmetry) + 0.11f * sin(q.x * 6 - q.y * 4 + phase * 0.7f);
@@ -377,7 +397,7 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
         float3 luminous = source + (1 - source) * lift;
         color = mix(color, luminous, auroraGlow);
     }
-    if (mode == 6 || mode == 12) {
+    if (mode == 6 || mode == 12 || mode == 13) {
         if (mode == 6) direct = toneColor(direct, uint(p[23]));
         float luma = dot(direct, float3(0.2126f, 0.7152f, 0.0722f));
         float3 delta = direct - luma;
@@ -391,7 +411,7 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
             if (isfinite(maximum)) scale = 1 + (maximum - 1) * amount;
         }
         float3 saturated = luma + delta * scale;
-        float light = mode == 6 && p[23] != 0 ? 0 : (mode == 12 ? 0 : clamp(p[20] / 100, -1.0f, 1.0f));
+        float light = mode == 6 && p[23] != 0 ? 0 : ((mode == 12 || mode == 13) ? 0 : clamp(p[20] / 100, -1.0f, 1.0f));
         color = light < 0 ? saturated * (1 + light) : saturated + (1 - saturated) * light;
     }
     ulong hash = seed ^ (ulong(y) * 0xBF58476D1CE4E5B9ul) ^ (ulong(x) * 0x9E3779B97F4A7C15ul);

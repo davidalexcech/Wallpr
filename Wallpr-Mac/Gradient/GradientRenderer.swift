@@ -33,7 +33,7 @@ enum GradientRenderer {
             throw RenderError.invalidSize
         }
 
-        let grain = adjustments.grain * 0.28
+        let grain = adjustments.grainAmount
         let stops: [GradientStop]
         if generatorID == WallpaperGeneration.prismsID {
             let spectrum: [UInt32] = [0xEC386C, 0xFF934D, 0xFFE2A0, 0xA6E5F8, 0x698FF4, 0xAD72E5, 0xEC386C]
@@ -43,14 +43,14 @@ enum GradientRenderer {
         } else {
             stops = wallpaper.stops
         }
-        // Tone operates on the individual palette stops before interpolation, so it
-        // changes the palette rather than applying a uniform filter to the image.
+        // Old saved compositions retain their original tone rendering. New ones use
+        // the selected tone only to choose a palette during generation.
         let paletteValues = stops.map { ($0.color.red + $0.color.green + $0.color.blue) / 3 }
         let darkest = paletteValues.min() ?? 0
         let paletteSpread = (paletteValues.max() ?? 1) - darkest
         let meanLightness = stops.map { (max($0.color.red, $0.color.green, $0.color.blue) + min($0.color.red, $0.color.green, $0.color.blue)) * 0.5 }.reduce(0, +) / Double(stops.count)
         let tonedStops = stops.map { stop -> GradientStop in
-            guard let tone = adjustments.tone, tone != .default else { return stop }
+            guard !adjustments.toneIsPaletteFilter, let tone = adjustments.tone, tone != .default else { return stop }
             var result = stop
             result.color = tonalColor(stop.color, tone: tone, shift: darkest, spread: paletteSpread, mean: meanLightness)
             return result
@@ -58,7 +58,7 @@ enum GradientRenderer {
         let gradient = GradientRamp(stops: tonedStops, smoothEnds: generatorID == GradientGenerator.id && wallpaper.geometry.shape == .angular)
         let ramp = (0...4096).map { index in
             adjusted(gradient.color(at: Double(index) / 4096),
-                     brightness: adjustments.tone == nil ? adjustments.brightness : 0,
+                     brightness: !adjustments.toneIsPaletteFilter && adjustments.tone == nil ? adjustments.brightness : 0,
                      saturation: adjustments.saturation)
         }
         let auroraRamp = generatorID == WallpaperGeneration.auroraID ? ramp : []
@@ -208,9 +208,10 @@ enum GradientRenderer {
                         var color = shaded + (SIMD3(repeating: 1) - shaded) * min(1, highlight + spaceLight)
                         if let intrinsic = sample.color {
                             let source = GradientColor(red: intrinsic.x, green: intrinsic.y, blue: intrinsic.z)
-                            let tone = WallpaperGeneration.isSpace(generatorID) ? nil : adjustments.tone
+                            let usesIntrinsicTone = WallpaperGeneration.isSpace(generatorID) || generatorID == WallpaperGeneration.orbID
+                            let tone = usesIntrinsicTone || adjustments.toneIsPaletteFilter ? nil : adjustments.tone
                             let toned = tone.map { tonalColor(source, tone: $0, shift: 0) } ?? source
-                            color = adjusted(toned, brightness: tone == nil ? (WallpaperGeneration.isSpace(generatorID) ? 0 : adjustments.brightness) : 0,
+                            color = adjusted(toned, brightness: tone == nil && !adjustments.toneIsPaletteFilter ? (usesIntrinsicTone ? 0 : adjustments.brightness) : 0,
                                              saturation: adjustments.saturation)
                         }
                         if sample.auroraGlow > 0 {

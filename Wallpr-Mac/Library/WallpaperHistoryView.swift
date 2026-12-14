@@ -14,8 +14,9 @@ struct WallpaperHistoryView: View {
     @State private var sort = "Newest First"
 
     private var filtered: [HistoryWallpaper] {
-        (entries ?? []).filter {
-            (search.isEmpty || WallpaperGeneration.name(for: $0.composition.generatorID).localizedCaseInsensitiveContains(search) || $0.action.localizedCaseInsensitiveContains(search)) &&
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (entries ?? []).filter {
+            (query.isEmpty || WallpaperGeneration.name(for: $0.composition.generatorID).localizedCaseInsensitiveContains(query) || $0.action.localizedCaseInsensitiveContains(query)) &&
             (generator.isEmpty || $0.composition.generatorID == generator) &&
             (shape.isEmpty || ($0.composition.generatorID == GradientGenerator.id && $0.composition.gradient.geometry.shape.rawValue == shape))
         }.sorted {
@@ -49,17 +50,21 @@ struct WallpaperHistoryView: View {
                                 Picker("Generator", selection: $generator) {
                                     Text("All Generators").tag("")
                                     ForEach(WallpaperGeneration.generators, id: \.id) { Text(WallpaperGeneration.name(for: $0.id)).tag($0.id) }
-                                }.labelsHidden()
+                                }.labelsHidden().accessibilityLabel("Filter by generator")
                                 Picker("Shape", selection: $shape) {
                                     Text("All Shapes").tag("")
                                     ForEach(GradientShape.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0.rawValue) }
-                                }.labelsHidden()
+                                }.labelsHidden().accessibilityLabel("Filter by shape")
                                 Picker("Sort", selection: $sort) {
                                     Text("Newest First").tag("Newest First")
                                     Text("Oldest First").tag("Oldest First")
                                     Text("Name").tag("Name")
-                                }.labelsHidden()
+                                }.labelsHidden().accessibilityLabel("Sort history")
                             }.padding(12)
+                        if filtered.isEmpty {
+                            ContentUnavailableView("No Matching Wallpapers", systemImage: "magnifyingglass",
+                                                   description: Text("Try a different search, generator, or shape."))
+                        } else {
                         List(filtered, selection: $selected) { entry in
                             HStack(spacing: 12) {
                                 GradientPreview(composition: entry.composition, isEditing: false,
@@ -81,6 +86,7 @@ struct WallpaperHistoryView: View {
                         }
                         .listStyle(.inset)
                         .accessibilityLabel("Generated Wallpapers")
+                        }
                         }
                     }
                 } else {

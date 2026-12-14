@@ -39,6 +39,8 @@ enum GradientGeneration {
         try check(counts == [2, 3, 4, 5, 6, 7], "Random stop counts")
         try check(shapes == Set(GradientShape.allCases), "Random shape coverage")
 
+        try checkOrbAndGrain()
+        try checkPaletteFilters()
         try checkSquareCanvasAndGradients()
         try checkWaveStyles()
         try checkInkAndCaustics()
@@ -62,6 +64,142 @@ enum GradientGeneration {
         try await GradientGPUChecks.run()
         try await WallpaperEditing.run()
         try await WallpaperExportChecks.run()
+    }
+
+    private static func checkOrbAndGrain() throws {
+        let wallpaper = GradientGenerator.generate(seed: 71, selection: .linear)
+        let look = WallpaperAdjustments(complexity: 30, tone: .default)
+        func orb(_ wallpaper: GradientWallpaper, _ look: WallpaperAdjustments) throws -> Data {
+            try pixels(in: GradientRenderer.image(for: wallpaper, width: 200, height: 200,
+                adjustments: look, generatorID: WallpaperGeneration.orbID, backend: .cpu))
+        }
+        let first = try orb(wallpaper, look)
+        try check(first == orb(wallpaper, look), "Orb is deterministic for the same design")
+        let middle = (100 * 200 + 100) * 4
+        let corner = (10 * 200 + 10) * 4
+        try check(Int(first[middle + 1]) > Int(first[corner + 1]) + 60 &&
+                  Int(first[middle + 2]) > Int(first[corner + 2]) + 60,
+                  "Orb has a luminous colored center against a dark background")
+        var detailed = look
+        detailed.complexity = 95
+        try check(first != orb(wallpaper, detailed), "Orb detail changes the glass layers")
+        let other = GradientGenerator.generate(seed: 1701, selection: .linear)
+        try check(first != orb(other, look), "Orb varies with the seed")
+
+        let gray = GradientColor(hex: 0x808080)
+        let flat = GradientWallpaper(seed: 23, stops: [
+            GradientStop(id: 0, color: gray, position: 0), GradientStop(id: 1, color: gray, position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+        var legacy = WallpaperAdjustments(grain: 100, tone: .default)
+        var expanded = legacy
+        expanded.grainUsesExpandedRange = true
+        func grainPixels(_ look: WallpaperAdjustments) throws -> Data {
+            try pixels(in: GradientRenderer.image(for: flat, width: 100, height: 100, adjustments: look, backend: .cpu))
+        }
+        let oldPixels = try grainPixels(legacy), newPixels = try grainPixels(expanded)
+        func spread(_ data: Data) -> Int {
+            let values = stride(from: 0, to: data.count, by: 4).map { Int(data[$0]) }
+            return values.max()! - values.min()!
+        }
+        try check(spread(newPixels) > spread(oldPixels) * 4, "Expanded grain is substantially stronger at 100")
+        legacy.grain = 0
+        expanded.grain = 0
+        try check(try grainPixels(legacy) == grainPixels(expanded), "Grain at zero remains unchanged")
+    }
+
+    private static func checkPaletteFilters() throws {
+        let tones = WallpaperTone.allCases
+        let catalog = tones.flatMap { GradientGenerator.palettes(for: $0) }
+        try check(catalog.count >= 150 && Set(catalog).count == catalog.count, "The palette catalog contains distinct ramps")
+        for tone in tones {
+            let palettes = GradientGenerator.palettes(for: tone)
+            try check(palettes.count >= 25, "Every tone has a substantial collection")
+            for seed in UInt64(0)..<300 {
+                let generated = GradientGenerator.generate(seed: seed, tone: tone)
+                let colors = generated.stops.map(\.color)
+                try check(palettes.contains { swatches in
+                    let candidate = swatches.map(GradientColor.init(hex:))
+                    return colors == candidate || colors == Array(candidate.reversed())
+                }, "Generation draws only from the selected tone")
+                var composition = WallpaperComposition(gradient: generated)
+                composition.adjustments.tone = tone
+                composition.adjustments.toneIsPaletteFilter = true
+                let next = WallpaperGeneration.result(of: .newWallpaper, from: composition, seed: seed + 1000)!
+                let expected = GradientGenerator.generate(seed: seed + 1000, excluding: colors, tone: tone)
+                try check(next.gradient == expected, "New Wallpaper uses the selected collection")
+                let recolored = WallpaperGeneration.result(of: .newColors, from: composition, seed: seed + 2000)!
+                let expectedColors = GradientGenerator.recolor(generated, seed: seed + 2000, tone: tone)
+                try check(recolored.gradient == expectedColors, "New Colors uses the selected collection")
+            }
+        }
+        // Dark collections should contain color journeys, not just variations of one hue.
+        func chromaticHues(_ palette: [UInt32]) -> [Double] {
+            palette.compactMap { hex in
+                let color = GradientColor(hex: hex)
+                let hi = max(color.red, color.green, color.blue)
+                let lo = min(color.red, color.green, color.blue)
+                let delta = hi - lo
+                guard hi > 0.16, delta / hi > 0.22 else { return nil }
+                var hue: Double
+                if hi == color.red { hue = (color.green - color.blue) / delta }
+                else if hi == color.green { hue = (color.blue - color.red) / delta + 2 }
+                else { hue = (color.red - color.green) / delta + 4 }
+                if hue < 0 { hue += 6 }
+                return hue / 6
+            }
+        }
+        for tone in [WallpaperTone.dark, .oled] {
+            let ramps = GradientGenerator.palettes(for: tone)
+            let varied = ramps.filter { palette in
+                let hues = chromaticHues(palette)
+                return hues.contains { first in hues.contains { second in
+                    let distance = abs(first - second)
+                    return min(distance, 1 - distance) > 0.11
+                } }
+            }
+            try check(varied.count * 4 >= ramps.count * 3, "\(tone.title) palettes span more than one hue family")
+        }
+        let browser = GradientPalette.catalog
+        try check(Set(browser.map(\.id)).count == browser.count, "Browser palette identities are unique")
+        for tone in tones {
+            let browsable = GradientPalette.filtered(tone: tone)
+            for swatches in GradientGenerator.palettes(for: tone) {
+                let colors = swatches.map(GradientColor.init(hex:))
+                try check(browsable.contains { $0.colors == colors }, "Every generated palette can be selected in its tone collection")
+            }
+            try check(browsable.allSatisfy { $0.tone == tone }, "The browser tone filter excludes other collections")
+        }
+        let named = GradientPalette.filtered(search: "lAnTeRn")
+        try check(!named.isEmpty && named.allSatisfy { $0.name.localizedCaseInsensitiveContains("lantern") },
+                  "Palette search finds poetic names regardless of case")
+        let blue = GradientPalette.filtered(search: "blue", tone: .oled)
+        try check(!blue.isEmpty && blue.allSatisfy { $0.tone == .oled }, "Color search works with poetic names and tone filters")
+        try check(!GradientPalette.filtered(search: "dark blue", tone: .dark).isEmpty,
+                  "Multiple search terms can combine tone and color")
+        try check(Set(browser.map(\.name)).count == browser.count, "Every palette has a distinct name")
+        try check(GradientPalette.filtered(tone: .oled, colorCount: 5).allSatisfy { $0.tone == .oled && $0.colors.count >= 5 } &&
+                  !GradientPalette.filtered(tone: .oled, colorCount: 5).isEmpty,
+                  "Tone and color-count filters work together")
+        var manuallySelected = WallpaperComposition(gradient: GradientGenerator.generate(seed: 77))
+        manuallySelected.adjustments = WallpaperAdjustments(tone: .light)
+        let originalGeometry = manuallySelected.gradient.geometry
+        let chosen = GradientPalette.filtered(tone: .oled).first!
+        GradientPalette.apply(chosen.stops(), to: &manuallySelected)
+        try check(manuallySelected.gradient.stops == chosen.stops() && manuallySelected.gradient.geometry == originalGeometry &&
+                  manuallySelected.adjustments.toneIsPaletteFilter && manuallySelected.adjustments.tone == .light,
+                  "Manual selection applies exact editable colors without changing geometry or the generation filter")
+        let black = GradientColor(hex: 0)
+        try check(GradientGenerator.palettes(for: .oled).allSatisfy { $0.prefix(2) == [0, 0] },
+                  "OLED ramps have a true-black region")
+        let sample = GradientGenerator.generate(seed: 123, tone: .oled)
+        try check(sample.stops.filter { $0.color == black }.count >= 2, "OLED generation preserves black stops")
+        var filterLook = WallpaperAdjustments(tone: .light)
+        filterLook.toneIsPaletteFilter = true
+        var otherFilter = filterLook
+        otherFilter.tone = .dark
+        let first = try GradientRenderer.image(for: sample, width: 64, height: 64, adjustments: filterLook, backend: .cpu)
+        let second = try GradientRenderer.image(for: sample, width: 64, height: 64, adjustments: otherFilter, backend: .cpu)
+        try check(first.dataProvider?.data == second.dataProvider?.data, "The selected filter does not modify existing artwork")
     }
 
     private static func checkGlassAndPatternVariation() throws {
@@ -314,7 +452,7 @@ enum GradientGeneration {
             for y in stride(from: 0, to: image.height, by: 9) {
                 for x in stride(from: 0, to: image.width, by: 9) {
                     let offset = y * image.bytesPerRow + x * 4
-                    if (WallpaperGeneration.version9IDs.contains(id) && id != WallpaperGeneration.glassArcsID) || id == WallpaperGeneration.prismsID {
+                    if (WallpaperGeneration.version9IDs.contains(id) && id != WallpaperGeneration.glassArcsID) || id == WallpaperGeneration.prismsID || id == WallpaperGeneration.orbID {
                         try check(data[offset + 3] == 255, "\(id) keeps distant space opaque")
                     } else {
                         try check(data[offset] > 15 && data[offset + 1] > 15 && data[offset + 2] > 15,

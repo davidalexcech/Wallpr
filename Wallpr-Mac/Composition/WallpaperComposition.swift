@@ -108,6 +108,8 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
         let seed = UInt64.random(in: .min ... .max)
         var defaults = WallpaperAdjustments()
         defaults.tone = .default
+        defaults.toneIsPaletteFilter = true
+        defaults.grainUsesExpandedRange = true
         return Self(gradient: GradientGenerator.generate(seed: seed, selection: selection),
                     shapeSelection: selection, adjustments: WallpaperGeneration.randomizedLook(seed: seed, preserving: defaults))
     }
@@ -238,7 +240,7 @@ struct WallpaperObject: Identifiable, Codable, Equatable, Sendable {
         (surfaceRotation == nil || (-180...180).contains(surfaceRotation!))
     }
 
-    static func generated(for generator: String, seed: UInt64, symmetry: Double) -> [WallpaperObject]? {
+    static func generated(for generator: String, seed: UInt64, symmetry: Double, creationComplexity: Double? = nil) -> [WallpaperObject]? {
         let phase = Double(seed % 10_000) / 10_000 * 2 * Double.pi
         if generator == WallpaperGeneration.magneticFieldsID {
             let skew = (1 - symmetry / 100) * 0.18 * sin(phase)
@@ -284,7 +286,14 @@ struct WallpaperObject: Identifiable, Codable, Equatable, Sendable {
             }
         }
         if generator == WallpaperGeneration.planetsID {
-            let count = 1 + Int(seed % 3)
+            // Legacy compositions without stored objects keep their original seed-based layout.
+            let count: Int
+            if let creationComplexity {
+                count = 1 + (creationComplexity >= 43 ? 1 : 0) +
+                    (creationComplexity >= 79 && seed % 3 == 0 ? 1 : 0)
+            } else {
+                count = 1 + Int(seed % 3)
+            }
             return (0..<count).map { index in
                 var item = WallpaperObject(kind: .planet, center: WallpaperComposition.planetCenter(index: index, seed: seed, symmetry: symmetry),
                                            radius: index == 1 || count == 1 ? 0.22 : 0.14, variant: index)
@@ -405,18 +414,32 @@ enum WallpaperTone: String, CaseIterable, Codable, Sendable {
     case dark = "darkened"
     case light
     case oled
+
+    var title: String {
+        switch self {
+        case .default: "Default"
+        case .dark: "Dark"
+        case .light: "Light"
+        case .oled: "OLED"
+        }
+    }
 }
 
 struct WallpaperAdjustments: Codable, Equatable, Sendable {
     var brightness = 0.0
     var saturation = 0.0
     var grain = 0.0
+    // Older archives keep their original grain response until the slider is edited.
+    var grainUsesExpandedRange = false
+    var grainAmount: Double { grain * (grainUsesExpandedRange ? 0.28 + 0.012 * grain : 0.28) }
     var locks: Set<WallpaperAdjustment> = []
     var complexity = 0.0
     var blur = 0.0
     var symmetry = 0.0
     // nil retains the appearance of a previously saved brightness value.
     var tone: WallpaperTone? = nil
+    // Missing in older archives, where tone was a rendering effect.
+    var toneIsPaletteFilter = false
     var glassPanes: Double = 0
 
     init(brightness: Double = 0, saturation: Double = 0, grain: Double = 0,
@@ -436,11 +459,13 @@ struct WallpaperAdjustments: Codable, Equatable, Sendable {
         brightness = try values.decodeIfPresent(Double.self, forKey: .brightness) ?? 0
         saturation = try values.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         grain = try values.decodeIfPresent(Double.self, forKey: .grain) ?? 0
+        grainUsesExpandedRange = try values.decodeIfPresent(Bool.self, forKey: .grainUsesExpandedRange) ?? false
         locks = try values.decodeIfPresent(Set<WallpaperAdjustment>.self, forKey: .locks) ?? []
         complexity = try values.decodeIfPresent(Double.self, forKey: .complexity) ?? 0
         blur = try values.decodeIfPresent(Double.self, forKey: .blur) ?? 0
         symmetry = try values.decodeIfPresent(Double.self, forKey: .symmetry) ?? 0
         tone = try values.decodeIfPresent(WallpaperTone.self, forKey: .tone)
+        toneIsPaletteFilter = try values.decodeIfPresent(Bool.self, forKey: .toneIsPaletteFilter) ?? false
         glassPanes = try values.decodeIfPresent(Double.self, forKey: .glassPanes) ?? 0
     }
 

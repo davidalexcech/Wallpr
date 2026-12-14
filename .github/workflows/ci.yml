@@ -31,7 +31,11 @@ jobs:
       - name: Verify rendering, editing, library, and export
         run: bash scripts/test-gradient.sh
 
-      - name: Build ad hoc signed Apple silicon app
+      - name: Build ad hoc signed Debug app
+        run: bash scripts/build-dev.sh
+
+      - name: Build ad hoc signed Release app for tagged preview
+        if: github.ref_type == 'tag'
         run: |
           xcodebuild -project Wallpr-Mac.xcodeproj -scheme Wallpr \
             -configuration Release -destination 'platform=macOS,arch=arm64' \

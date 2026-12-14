@@ -35,31 +35,12 @@ final class WallpaperWindowCoordinator {
     }
 
     func open(_ composition: WallpaperComposition) {
-        var selected = composition
-        if selected.adjustments.tone == nil {
-            selected.adjustments.tone = selected.adjustments.brightness < 0 ? .default : .light
-        }
-        editor?.change("Open Wallpaper", undo: undo) { $0 = selected }
+        editor?.change("Open Wallpaper", undo: undo) { $0 = composition }
     }
 }
 
 @MainActor
 final class WallprAppDelegate: NSObject, NSApplicationDelegate {
-    private var appearanceObservation: NSKeyValueObservation?
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        updateDockIcon()
-        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor in self?.updateDockIcon() }
-        }
-    }
-
-    private func updateDockIcon() {
-        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let name = NSImage.Name(isDark ? "DockIconDark" : "DockIconLight")
-        if let icon = NSImage(named: name) { NSApp.applicationIconImage = icon }
-    }
-
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let drafts = WallpaperDrafts.shared
         guard drafts.isSaving else { return .terminateNow }

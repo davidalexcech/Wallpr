@@ -22,18 +22,28 @@ struct ColorCompatibleGenerator: Sendable {
     let generate: @Sendable (UInt64, [GradientStop]) -> GradientWallpaper
 }
 
+enum WallpaperGeneratorCategory: String, CaseIterable, Identifiable {
+    case colorAndForm = "Color & Form"
+    case liquidAndLight = "Liquid & Light"
+    case structure = "Structure"
+    case space = "Space"
+
+    var id: String { rawValue }
+}
+
 /// One built-in generator's presentation, archive requirement, and pixel sampler.
 /// IDs are persisted in saved compositions and must never be repurposed.
 struct WallpaperGeneratorDefinition {
     let id: String
     let name: String
-    let symbol: String
+    let category: WallpaperGeneratorCategory
     let isBeta: Bool
     let minimumArchiveVersion: Int
     let sample: PatternSampler?
 }
 
 enum WallpaperGeneration {
+    static let orbID = "orb"
     static let wavesID = "waves"
     static let contoursID = "contours"
     static let auroraID = "aurora"
@@ -63,38 +73,40 @@ enum WallpaperGeneration {
     }
 
     static func usesEditablePalette(_ id: String) -> Bool {
-        ![prismsID, dichroicFilmID, planetsID, starfieldID, earthID].contains(id)
+        ![prismsID, dichroicFilmID, orbID, planetsID, starfieldID, earthID].contains(id)
     }
     static let definitions: [WallpaperGeneratorDefinition] = [
-        .init(id: GradientGenerator.id, name: "Gradient", symbol: "circle.lefthalf.filled", isBeta: false,
+        .init(id: GradientGenerator.id, name: "Gradient", category: .colorAndForm, isBeta: false,
               minimumArchiveVersion: 1, sample: nil),
-        .init(id: wavesID, name: "Waves", symbol: "water.waves", isBeta: false,
+        .init(id: orbID, name: "Orb", category: .colorAndForm, isBeta: false,
+              minimumArchiveVersion: 21, sample: OrbPattern.sample),
+        .init(id: wavesID, name: "Waves", category: .colorAndForm, isBeta: false,
               minimumArchiveVersion: 2, sample: WavesPattern.sample),
-        .init(id: contoursID, name: "Contours", symbol: "mountain.2", isBeta: false,
+        .init(id: contoursID, name: "Contours", category: .colorAndForm, isBeta: false,
               minimumArchiveVersion: 3, sample: ContoursPattern.sample),
-        .init(id: auroraID, name: "Aurora", symbol: "sparkles", isBeta: false,
+        .init(id: auroraID, name: "Aurora", category: .liquidAndLight, isBeta: false,
               minimumArchiveVersion: 6, sample: AuroraPattern.sample),
-        .init(id: prismsID, name: "Prisms", symbol: "triangle", isBeta: false,
+        .init(id: prismsID, name: "Prisms", category: .liquidAndLight, isBeta: false,
               minimumArchiveVersion: 6, sample: PrismsPattern.sample),
-        .init(id: liquidInkID, name: "Liquid Ink", symbol: "drop", isBeta: false,
+        .init(id: liquidInkID, name: "Liquid Ink", category: .liquidAndLight, isBeta: false,
               minimumArchiveVersion: 6, sample: LiquidInkPattern.sample),
-        .init(id: causticsID, name: "Light Caustics", symbol: "sun.max", isBeta: false,
+        .init(id: causticsID, name: "Light Caustics", category: .liquidAndLight, isBeta: false,
               minimumArchiveVersion: 6, sample: CausticsPattern.sample),
-        .init(id: liquidMetalID, name: "Liquid Metal", symbol: "drop.fill", isBeta: false,
+        .init(id: liquidMetalID, name: "Liquid Metal", category: .liquidAndLight, isBeta: false,
               minimumArchiveVersion: 7, sample: LiquidMetalPattern.sample),
-        .init(id: dichroicFilmID, name: "Dichroic Film", symbol: "sparkle", isBeta: false,
+        .init(id: dichroicFilmID, name: "Dichroic Film", category: .liquidAndLight, isBeta: false,
               minimumArchiveVersion: 7, sample: DichroicFilmPattern.sample),
-        .init(id: layeredPaperID, name: "Layered Paper", symbol: "square.3.layers.3d", isBeta: false,
+        .init(id: layeredPaperID, name: "Layered Paper", category: .structure, isBeta: false,
               minimumArchiveVersion: 8, sample: LayeredPaperPattern.sample),
-        .init(id: magneticFieldsID, name: "Magnetic Fields", symbol: "lines.measurement.horizontal", isBeta: false,
+        .init(id: magneticFieldsID, name: "Magnetic Fields", category: .structure, isBeta: false,
               minimumArchiveVersion: 8, sample: MagneticFieldsPattern.sample),
-        .init(id: glassArcsID, name: "Glass Arcs", symbol: "circle.lefthalf.striped.horizontal", isBeta: false,
+        .init(id: glassArcsID, name: "Glass Arcs", category: .liquidAndLight, isBeta: false,
               minimumArchiveVersion: 9, sample: GlassArcsPattern.sample),
-        .init(id: planetsID, name: "Planets & Stars", symbol: "globe.americas", isBeta: false,
+        .init(id: planetsID, name: "Planets & Stars", category: .space, isBeta: false,
               minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: true, isEarth: false) }),
-        .init(id: starfieldID, name: "Starfield", symbol: "sparkles", isBeta: false,
+        .init(id: starfieldID, name: "Starfield", category: .space, isBeta: false,
               minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: false, isEarth: false) }),
-        .init(id: earthID, name: "Earth from Orbit", symbol: "globe.europe.africa", isBeta: false,
+        .init(id: earthID, name: "Earth from Orbit", category: .space, isBeta: false,
               minimumArchiveVersion: 9, sample: { SpacePattern.sample($0, $1, isPlanets: false, isEarth: true) }),
     ]
 
@@ -125,8 +137,23 @@ enum WallpaperGeneration {
         if !isSpace(id) { result.adjustments.complexity = min(result.adjustments.complexity, 100) }
         result.shapeSelection = .random
         result.gradient = generator.generate(seed, composition.gradient.stops)
-        result.objects = WallpaperObject.generated(for: id, seed: seed, symmetry: result.adjustments.symmetry)
+        result.objects = WallpaperObject.generated(for: id, seed: seed, symmetry: result.adjustments.symmetry,
+                                                   creationComplexity: result.adjustments.complexity)
         return result.isValid ? result : nil
+    }
+
+    /// Build inexpensive, deterministic candidates once per gallery round. Rendering
+    /// is deferred until a card is visible; selecting a card uses this exact value.
+    static func gallery(from composition: WallpaperComposition) -> [String: WallpaperComposition] {
+        var result: [String: WallpaperComposition] = [composition.generatorID: composition]
+        for definition in definitions where definition.id != composition.generatorID {
+            var seed = composition.gradient.seed ^ 0xCBF29CE484222325
+            for byte in definition.id.utf8 { seed = (seed ^ UInt64(byte)) &* 0x100000001B3 }
+            if let candidate = switching(composition, to: definition.id, seed: seed) {
+                result[definition.id] = candidate
+            }
+        }
+        return result
     }
 
     static func canChangeGenerator(from composition: WallpaperComposition,
@@ -142,14 +169,16 @@ enum WallpaperGeneration {
             let isGradient = composition.generatorID == GradientGenerator.id
             let selection: GradientShapeSelection = isGradient ? composition.shapeSelection : .random
             let gradient = GradientGenerator.generate(seed: seed, selection: isGradient ? selection : .linear,
-                                                      excluding: composition.gradient.stops.map(\.color))
+                                                      excluding: composition.gradient.stops.map(\.color),
+                                                      tone: composition.adjustments.tone ?? .default)
             result = WallpaperComposition(gradient: gradient, shapeSelection: selection,
                                           adjustments: randomizedLook(seed: seed, preserving: composition.adjustments),
                                           generatorID: composition.generatorID,
                                           exportSize: composition.exportSize, exportFormat: composition.exportFormat,
                                           waveStyle: composition.waveStyle, contourStyle: composition.contourStyle)
         case .newColors:
-            result.gradient = GradientGenerator.recolor(composition.gradient, seed: seed)
+            result.gradient = GradientGenerator.recolor(composition.gradient, seed: seed,
+                                                          tone: composition.adjustments.tone ?? .default)
         case .newVariation:
             let isGradient = composition.generatorID == GradientGenerator.id
             if !isGradient { result.shapeSelection = .random }
@@ -169,6 +198,15 @@ enum WallpaperGeneration {
                                           generatorID: target.id, exportSize: composition.exportSize,
                                           exportFormat: composition.exportFormat)
         }
+        // A newly chosen palette already has its intended tone; never transform it again.
+        if usesEditablePalette(result.generatorID) {
+            switch action {
+            case .newWallpaper, .newColors:
+                result.adjustments.toneIsPaletteFilter = true
+                if result.adjustments.tone == nil { result.adjustments.tone = .default }
+            default: break
+            }
+        }
         if !isSpace(result.generatorID) { result.adjustments.complexity = min(result.adjustments.complexity, 100) }
         if case .newWallpaper = action {
             result.prismStyle = composition.prismStyle
@@ -177,7 +215,8 @@ enum WallpaperGeneration {
         }
         switch action {
         case .newWallpaper, .newVariation, .differentGenerator:
-            result.objects = WallpaperObject.generated(for: result.generatorID, seed: seed, symmetry: result.adjustments.symmetry)
+            result.objects = WallpaperObject.generated(for: result.generatorID, seed: seed, symmetry: result.adjustments.symmetry,
+                                                       creationComplexity: result.adjustments.complexity)
         case .newColors, .flipColors:
             break
         }
@@ -194,6 +233,8 @@ enum WallpaperGeneration {
         var random = SeededRandom(state: seed ^ 0xD1B54A32D192ED03)
         var adjustments = previous
         adjustments.grain = Double(random.index(count: 16))
+        // Grain can brighten black pixels, so OLED starts clean unless locked.
+        if previous.tone == .oled && !previous.locks.contains(.grain) { adjustments.grain = 0 }
         adjustments.complexity = Double(random.index(count: 71))
         adjustments.blur = Double(random.index(count: 36))
         adjustments.symmetry = Double(random.index(count: 101))

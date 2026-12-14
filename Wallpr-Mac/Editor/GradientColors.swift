@@ -10,10 +10,12 @@ struct GradientColors: View {
     @State private var showsPalettes = false
     @State private var paletteSearch = ""
     @State private var paletteCount = 0
+    @State private var paletteTone: WallpaperTone? = nil
     @State private var hoveredPalette: Int?
     @State private var dragStart: GradientStop?
     @GestureState private var dragging = false
     @FocusState private var focusedID: GradientStop.ID?
+    @FocusState private var focusedPalette: Int?
 
     private var stops: [GradientStop] { editor.composition.gradient.stops }
     private var selected: GradientStop? { stops.first { $0.id == selectedID } ?? stops.first }
@@ -67,9 +69,20 @@ struct GradientColors: View {
             .help("Space the colors evenly across the gradient")
         }
         .padding(14)
-        .onChange(of: showsPalettes) { _, shown in if !shown { previewPalette = nil; hoveredPalette = nil } }
-        .onChange(of: paletteSearch) { _, _ in previewPalette = nil; hoveredPalette = nil }
-        .onChange(of: paletteCount) { _, _ in previewPalette = nil; hoveredPalette = nil }
+        .onChange(of: showsPalettes) { _, shown in
+            if !shown { previewPalette = nil; hoveredPalette = nil; focusedPalette = nil }
+        }
+        .onChange(of: paletteSearch) { _, _ in previewPalette = nil; hoveredPalette = nil; focusedPalette = nil }
+        .onChange(of: paletteCount) { _, _ in previewPalette = nil; hoveredPalette = nil; focusedPalette = nil }
+        .onChange(of: paletteTone) { _, _ in previewPalette = nil; hoveredPalette = nil; focusedPalette = nil }
+        .onChange(of: focusedPalette) { _, id in
+            guard showsPalettes else { return }
+            if let id, let palette = GradientPalette.catalog.first(where: { $0.id == id }) {
+                previewPalette = palette.stops()
+            } else if hoveredPalette == nil {
+                previewPalette = nil
+            }
+        }
         .onDisappear { previewPalette = nil; hoveredPalette = nil }
         .onChange(of: focusedID) { _, id in
             if let id { selectedID = id }
@@ -156,69 +169,139 @@ struct GradientColors: View {
     }
 
     private var palettes: some View {
-        let query = paletteSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = GradientPalette.starter.filter { palette in
-            (query.isEmpty || palette.name.localizedCaseInsensitiveContains(query)) &&
-            (paletteCount == 0 || (paletteCount == 5 ? palette.colors.count >= 5 : palette.colors.count == paletteCount))
-        }
+        let matches = GradientPalette.filtered(search: paletteSearch, tone: paletteTone, colorCount: paletteCount)
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Color Palettes").font(.title3.weight(.semibold))
-            HStack {
-                TextField("Search palettes", text: $paletteSearch)
-                    .textFieldStyle(.roundedBorder)
-                Picker("Colors", selection: $paletteCount) {
-                    Text("All colors").tag(0)
-                    Text("2 colors").tag(2)
-                    Text("3 colors").tag(3)
-                    Text("4 colors").tag(4)
-                    Text("5+ colors").tag(5)
-                }.frame(width: 120)
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Palettes").font(.title2.weight(.semibold))
+                    Text("Find a color story for your wallpaper.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { showsPalettes = false } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Close palettes")
+                    .help("Close palettes")
             }
+            HStack(spacing: 10) {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search names or colors", text: $paletteSearch)
+                        .textFieldStyle(.plain)
+                    if !paletteSearch.isEmpty {
+                        Button { paletteSearch = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Clear palette search")
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                Menu {
+                    Button("Any number of colors") { paletteCount = 0 }
+                    Divider()
+                    Button("2 colors") { paletteCount = 2 }
+                    Button("3 colors") { paletteCount = 3 }
+                    Button("4 colors") { paletteCount = 4 }
+                    Button("5 or more colors") { paletteCount = 5 }
+                } label: {
+                    Label(paletteCount == 0 ? "All colors" : (paletteCount == 5 ? "5+ colors" : "\(paletteCount) colors"),
+                          systemImage: "slider.horizontal.3")
+                }
+                .fixedSize()
+                .help("Filter by number of color stops")
+            }
+            Picker("Tone", selection: $paletteTone) {
+                Text("All").tag(WallpaperTone?.none)
+                ForEach(WallpaperTone.allCases, id: \.self) { tone in
+                    Text(tone.title).tag(Optional(tone))
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .help("Filter palettes by tone")
+            HStack {
+                Text("\(matches.count) \(matches.count == 1 ? "palette" : "palettes")")
+                Spacer()
+                Text("Hover or focus to preview · Select to apply")
+            }
+            .font(.caption).foregroundStyle(.secondary)
             if matches.isEmpty {
-                Text("No matching palettes")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 9) {
+                    Text("No palettes found").font(.headline)
+                    Text("Try a different name, color, or filter.").foregroundStyle(.secondary)
+                    Button("Clear Filters") {
+                        paletteSearch = ""
+                        paletteTone = nil
+                        paletteCount = 0
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                        ForEach(matches) { palette in
-                            Button {
-                                previewPalette = nil
-                                editor.change("Apply \(palette.name)", undo: undo) { $0.gradient.stops = palette.stops() }
-                                selectedID = nil
-                                showsPalettes = false
-                            } label: {
-                                VStack(alignment: .leading, spacing: 7) {
-                                    GradientSwatch(stops: palette.stops()).frame(height: 34)
-                                    HStack {
-                                        Text(palette.name).lineLimit(1)
-                                        Spacer(minLength: 4)
-                                        Text("\(palette.colors.count)").foregroundStyle(.secondary)
-                                    }.font(.callout)
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        ForEach(WallpaperTone.allCases, id: \.self) { tone in
+                            let section = matches.filter { $0.tone == tone }
+                            if !section.isEmpty {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(tone.title).font(.headline)
+                                    Text("\(section.count)").font(.caption).foregroundStyle(.secondary)
                                 }
-                                .padding(9)
-                                .background(hoveredPalette == palette.id ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-                                .contentShape(RoundedRectangle(cornerRadius: 8))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(palette.name), \(palette.colors.count) colors")
-                            .help("Preview \(palette.name); click to apply")
-                            .onHover { hovering in
-                                if hovering {
-                                    hoveredPalette = palette.id
-                                    previewPalette = palette.stops()
-                                } else if hoveredPalette == palette.id {
-                                    hoveredPalette = nil
-                                    previewPalette = nil
+                                .padding(.top, 2)
+                                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                                    ForEach(section) { palette in paletteCard(palette) }
                                 }
                             }
                         }
                     }
+                    .padding(.horizontal, 2).padding(.bottom, 4)
                 }
+                .id(paletteTone?.rawValue ?? "all")
             }
         }
-        .padding(18)
-        .frame(width: 470, height: 520)
+        .padding(20)
+        .frame(width: 610, height: 640)
+    }
+
+    private func paletteCard(_ palette: GradientPalette) -> some View {
+        let isSelected = stops.map(\.color) == palette.colors
+        return Button {
+            previewPalette = nil
+            editor.change("Apply \(palette.name)", undo: undo) { GradientPalette.apply(palette.stops(), to: &$0) }
+            selectedID = nil
+            showsPalettes = false
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                GradientSwatch(stops: palette.stops()).frame(height: 58)
+                HStack(spacing: 5) {
+                    Text(palette.name).lineLimit(1).fontWeight(.medium)
+                    Spacer(minLength: 4)
+                    if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
+                }.font(.callout)
+            }
+            .padding(8)
+            .background(hoveredPalette == palette.id || focusedPalette == palette.id ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.045),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.7) : Color.clear, lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .focused($focusedPalette, equals: palette.id)
+        .accessibilityLabel("\(palette.name), \(palette.tone.title), \(palette.colors.count) colors")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help("Preview \(palette.name); select to apply")
+        .onHover { hovering in
+            if hovering {
+                hoveredPalette = palette.id
+                previewPalette = palette.stops()
+            } else if hoveredPalette == palette.id {
+                hoveredPalette = nil
+                previewPalette = focusedPalette.flatMap { id in GradientPalette.catalog.first { $0.id == id }?.stops() }
+            }
+        }
     }
 
     private func color(for stop: GradientStop) -> Binding<Color> {

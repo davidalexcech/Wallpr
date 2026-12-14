@@ -1,13 +1,19 @@
 # Changelog
 
-## [2.1](docs/releases/v2.1.md) — Draft
+## [2.2](docs/releases/v2.2.md) — Draft
+
+- Add Orb, a searchable generator gallery, expanded palette collections and grain range, and icon-only sidebar tabs.
+- Use creation Complexity to determine the initial number of planets while retaining saved layouts and later edits.
+- Preserve older tones when reopening wallpapers, and batch queued generation-history writes.
+
+## [2.1](docs/releases/v2.1.md) — Released
 
 - Add editable Glass Panes, post-blur glass refraction, refreshed palette-aware tones, and new variations across the wallpaper generators.
 - Preview and adjust Mac, iPad, and iPhone wallpapers together, then export individually or as a set. Metal previews refine to native resolution when available.
 - Restore Prism Wavy Lines, add paper styles and canvas rotation, and move history and library actions into the sidebar.
 - Save independent device framing with archive version 19; existing saved wallpapers remain readable.
 
-## [2.0](docs/releases/v2.0.md) — Draft
+## [2.0](docs/releases/v2.0.md) — Released
 
 - Render built-in generators, editable objects, and Bend Brush strokes with Metal compute when available, with a CPU fallback. Metal also applies grain after blur.
 - Keep previews and exports on the shared renderer and compare GPU output against the CPU reference.
@@ -24,7 +30,7 @@
 - Expand the palette browser and improve history and library filtering, thumbnail reuse, and synchronization.
 - Reduce unnecessary preview and renderer setup work. Blur continues to use Metal when available.
 
-## [1.3.0](docs/releases/v1.3.0.md) — Draft
+## [1.3.0](docs/releases/v1.3.0.md) — Released
 
 - Add persistent generation history and sidebar History and Library tabs with search and filtering.
 - Add editable Bend Brush strokes, object layers for supported generators, and separate Appearance and Shape & Edit inspectors.
@@ -35,7 +41,7 @@
 - Preserve the selected palette with Default tone, soften Light and Dark, and use Metal-backed blur when available.
 - Add library file reveal and backup, and refresh the generator catalog and documentation.
 
-## [1.2.0](docs/releases/v1.2.0.md) — Draft
+## [1.2.0](docs/releases/v1.2.0.md) — Released
 
 - Use a 6144 × 6144 square reference canvas and show Gradient shape controls only for Gradient. Existing designs can render and crop differently.
 - Smooth Gradient transitions, add Flowing, Soft, and Layered Waves, and render Contours as terrain isolines.

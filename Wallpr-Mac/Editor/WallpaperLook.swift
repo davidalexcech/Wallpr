@@ -7,10 +7,13 @@ struct WallpaperLook: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            if !WallpaperGeneration.isSpace(editor.composition.generatorID) {
+            if WallpaperGeneration.usesEditablePalette(editor.composition.generatorID) {
             Picker("Tone", selection: Binding(
                 get: { editor.composition.adjustments.tone ?? .default },
-                set: { tone in editor.change("Change Tone", undo: undo) { $0.adjustments.tone = tone } }
+                set: { tone in editor.change("Change Tone", undo: undo) {
+                    $0.adjustments.tone = tone
+                    $0.adjustments.toneIsPaletteFilter = true
+                } }
             )) {
                 Text("Default").tag(WallpaperTone.default)
                 Text("Dark").tag(WallpaperTone.dark)
@@ -18,7 +21,10 @@ struct WallpaperLook: View {
                 Text("OLED").tag(WallpaperTone.oled)
             }
             .pickerStyle(.segmented)
-            .help("Choose a palette tone")
+            .help("Choose which palettes New Wallpaper and New Colors can use")
+            Text("Filters new wallpapers and colors")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             ForEach([WallpaperAdjustment.complexity, .symmetry], id: \.self) { slider(for: $0) }
             rotationSlider
@@ -85,7 +91,10 @@ struct WallpaperLook: View {
         } set: { value in
             editor.change("Adjust \(label)", undo: undo) {
                 if adjustment == .symmetry { $0.setSymmetry(value) }
-                else { $0.adjustments[adjustment] = value }
+                else {
+                    $0.adjustments[adjustment] = value
+                    if adjustment == .grain { $0.adjustments.grainUsesExpandedRange = true }
+                }
             }
         }
 
