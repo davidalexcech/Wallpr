@@ -21,7 +21,7 @@ Wallpr is for Apple silicon Macs running macOS 14 or later. Your wallpapers and 
 
 ## Get Wallpr
 
-Download the latest app from [GitHub Releases](https://github.com/davidalexcech/Wallpr/releases/latest), or install it with Homebrew:
+Download the latest app from [GitHub Releases](https://github.com/davidalexcech/Wallpr/releases/latest), open the disk image, and drag Wallpr into Applications. You can also install it with Homebrew:
 
 ```sh
 brew tap davidalexcech/wallpr https://github.com/davidalexcech/Wallpr

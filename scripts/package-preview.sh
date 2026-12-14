@@ -28,9 +28,31 @@ fi
 
 codesign --verify --deep --strict "$app"
 xcrun lipo -verify_arch arm64 "$app/Contents/MacOS/Wallpr"
+work="$(mktemp -d)"
+mounted=false
+cleanup() {
+    if $mounted && ! hdiutil detach "$work/mount" -quiet; then
+        echo "Could not detach the test image at $work/mount." >&2
+        return
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+mkdir -p "$work/staging" "$work/mount"
+ditto "$app" "$work/staging/Wallpr.app"
+ln -s /Applications "$work/staging/Applications"
+archive="Wallpr-$version-macOS-arm64.dmg"
+hdiutil create -quiet -volname Wallpr -fs HFS+ -format UDZO \
+    -srcfolder "$work/staging" "$work/$archive"
+hdiutil verify -quiet "$work/$archive"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/mount" "$work/$archive"
+mounted=true
+[[ -L "$work/mount/Applications" && "$(readlink "$work/mount/Applications")" == /Applications ]]
+codesign --verify --deep --strict "$work/mount/Wallpr.app"
+hdiutil detach -quiet "$work/mount"
+mounted=false
 mkdir -p dist
 cd dist
-archive="Wallpr-$version-macOS-arm64.zip"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+ditto "$work/$archive" "$archive"
 shasum -a 256 "$archive" > "$archive.sha256"
 shasum -a 256 -c "$archive.sha256"

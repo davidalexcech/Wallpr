@@ -45,7 +45,7 @@ jobs:
             exit 0
           fi
           version="${RELEASE_TAG#v}"
-          archive="Wallpr-${version}-macOS-arm64.zip"
+          archive="Wallpr-${version}-macOS-arm64.dmg"
           mkdir -p "$RUNNER_TEMP/wallpr-release"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "$archive" --pattern "$archive.sha256" --dir "$RUNNER_TEMP/wallpr-release"
