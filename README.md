@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/wallpr-icon.png" width="120" alt="Wallpr app icon">
+  <img src="Wallpr-Mac/Assets.xcassets/AppIcon.appiconset/icon-1024.png" width="144" alt="Wallpr app icon">
 </p>
 
 <h1 align="center">Wallpr</h1>
@@ -11,8 +11,6 @@
   · <a href="docs/ARCHITECTURE.md">Code guide</a>
 </p>
 
-![Colorful flowing waves](docs/assets/wallpr-banner.jpg)
-
 Explore gradients, luminous shapes and space, then make the result your own.
 
 - Browse and search a gallery of generated wallpapers, including Orb, Waves, Glass Arcs and space scenes.
@@ -21,6 +19,22 @@ Explore gradients, luminous shapes and space, then make the result your own.
 - Reopen generated designs from History or keep editable favorites in a local Library.
 
 Wallpr requires an Apple silicon Mac running macOS 14 or later. See each [release](https://github.com/davidalexcech/Wallpr/releases) for its signing and installation details. Wallpapers and history stay on your Mac.
+
+## Install with Homebrew
+
+```sh
+brew tap davidalexcech/wallpr https://github.com/davidalexcech/Wallpr
+brew install --cask davidalexcech/wallpr/wallpr
+```
+
+The cask installs the latest published version, currently 2.1; the 2.2 build is still a draft. The 2.1 app is ad hoc signed and not notarized, so macOS may block it. Back up your library before switching from a newer build: Wallpr 2.1 cannot open archives that require newer formats.
+
+After a new version is published and the cask is updated, upgrade with:
+
+```sh
+brew update
+brew upgrade --cask davidalexcech/wallpr/wallpr
+```
 
 ## Development
 

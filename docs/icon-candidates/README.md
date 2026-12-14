@@ -1,6 +1,6 @@
 # Wallpr icon candidates
 
-Generated with the built-in image generation tool. These are exploratory concepts; the app icon assets have not been replaced.
+Generated with the built-in image generation tool as exploratory concepts. The app now uses the Orb-inspired icon in its asset catalog.
 
 Each prompt used this shared brief: “Use case: logo-brand. Asset: one standalone macOS app icon concept for Wallpr, a premium gradient wallpaper generator. Center the icon, straight-on, isolated against a plain neutral backdrop, no mockup, no lettering, no typography, no watermark. A single bold recognizable mark with polished Apple-platform craft.”
 

@@ -9,5 +9,6 @@
 ## Draft and publish
 
 - [ ] For an authorized draft, verify the repository, tag, versioned notes, intended audience, and CI asset hashes. Create it using `gh release create --draft --verify-tag --notes-file "$notes_file" "$tag" "$zip" "$sha256"` using the matching notes, tag, and CI artifacts; add `--prerelease` when a preview is requested. Verify the draft status and attachment digests.
+- [ ] After a release is published, update `Casks/wallpr.rb` to its public version and archive SHA-256. Verify the download and cask before pushing the update; never point the public cask at a draft asset.
 - [ ] For a public download, obtain Developer ID signing, hardened runtime, notarization, stapling, and a clean Gatekeeper install. Record which macOS versions and Macs were tested.
 - [ ] Obtain separate approval for public publishing and verify the published release URL and files.
