@@ -13,7 +13,8 @@ cask "wallpr" do
   app "Wallpr.app"
 
   caveats <<~EOS
-    Wallpr 2.1 is ad hoc signed and is not notarized. macOS may block it.
+    Wallpr releases may be ad hoc signed and not notarized. macOS may block them.
+    Check the release notes for signing details.
     Back up your library before switching from a newer Wallpr version.
   EOS
 end

@@ -17,6 +17,14 @@ if [[ ! -s "docs/releases/v$version.md" ]]; then
     echo "Missing release notes at docs/releases/v$version.md" >&2
     exit 1
 fi
+build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
+minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
+expected_build="$(sed -nE 's/.*"CURRENT_PROJECT_VERSION": "([0-9]+)".*/\1/p' Wallpr-Mac.xcodeproj/project.xcproj)"
+expected_minimum="$(sed -nE 's/.*"MACOSX_DEPLOYMENT_TARGET": "([0-9.]+)".*/\1/p' Wallpr-Mac.xcodeproj/project.xcproj)"
+if [[ -z "$expected_build" || -z "$expected_minimum" || "$build" != "$expected_build" || "$minimum" != "$expected_minimum" ]]; then
+    echo "Build or minimum macOS version does not match the project." >&2
+    exit 1
+fi
 
 codesign --verify --deep --strict "$app"
 xcrun lipo -verify_arch arm64 "$app/Contents/MacOS/Wallpr"

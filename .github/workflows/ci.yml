@@ -11,48 +11,96 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  history:
     runs-on: xcode-27
-    timeout-minutes: 25
+    timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
-      - name: Check out source
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - run: bash scripts/test-history.sh
 
-      - name: Show toolchain
-        run: xcodebuild -version
+  rendering:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash scripts/test-gradient.sh
 
-      - name: Verify legacy history compatibility
-        run: bash scripts/test-history.sh
-
-      - name: Verify rendering, editing, library, and export
-        run: bash scripts/test-gradient.sh
-
-      - name: Build ad hoc signed Debug app
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check release tools
+        run: python3 -m unittest discover -s Tests -p 'test_release_tools.py'
+      - name: Build Debug app
+        if: github.ref_type != 'tag'
         run: bash scripts/build-dev.sh
-
-      - name: Build ad hoc signed Release app for tagged preview
+      - name: Build Release app
         if: github.ref_type == 'tag'
         run: |
           xcodebuild -project Wallpr-Mac.xcodeproj -scheme Wallpr \
             -configuration Release -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath "$RUNNER_TEMP/wallpr" CODE_SIGN_IDENTITY=- build
-
-      - name: Package tagged preview and verify checksum
+      - name: Package verified release
         if: github.ref_type == 'tag'
         run: |
           bash scripts/package-preview.sh \
             "$RUNNER_TEMP/wallpr/Build/Products/Release/Wallpr.app" "$GITHUB_REF_NAME"
-
-      - name: Upload preview for review
+      - uses: actions/upload-artifact@v7
         if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@v7
         with:
-          name: wallpr-${{ github.ref_name }}-preview
+          name: wallpr-${{ github.ref_name }}-release
           path: |
             dist/*.zip
             dist/*.zip.sha256
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [history, rendering, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: wallpr-${{ github.ref_name }}-release
+          path: release-assets
+      - name: Verify and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$ ]]
+          version="${TAG#v}"
+          archive="Wallpr-${version}-macOS-arm64.zip"
+          (cd release-assets && sha256sum -c "${archive}.sha256")
+          test -s "docs/releases/${TAG}.md"
+          gh release create "$TAG" --verify-tag --title "Wallpr $version" \
+            --notes-file "docs/releases/${TAG}.md" \
+            "release-assets/$archive" "release-assets/${archive}.sha256"
+
+  homebrew:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      tag: ${{ github.ref_name }}
