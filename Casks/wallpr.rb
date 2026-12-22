@@ -15,6 +15,7 @@ cask "wallpr" do
   caveats <<~EOS
     Wallpr releases may be ad hoc signed and not notarized. macOS may block them.
     Check the release notes for signing details.
-    Back up your library before switching from a newer Wallpr version.
+    Wallpr 2.3 cannot open saved data from earlier versions.
+    Back up your library before upgrading or downgrading.
   EOS
 end
