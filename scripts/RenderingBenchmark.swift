@@ -22,7 +22,7 @@ struct RenderingBenchmark {
             func render(_ backend: GradientRenderer.Backend, size: Int) throws {
                 _ = try GradientRenderer.image(for: composition.gradient, width: size, height: size,
                     adjustments: composition.adjustments, generatorID: generator.id,
-                    objects: composition.objects, backend: backend)
+                    objects: composition.objects, natureOptions: composition.natureOptions ?? NatureOptions(), backend: backend)
             }
             // Warm both paths and lazily loaded planet textures outside the measurement.
             try render(.cpu, size: 128)

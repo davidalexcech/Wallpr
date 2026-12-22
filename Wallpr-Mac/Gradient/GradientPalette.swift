@@ -24,7 +24,6 @@ struct GradientPalette: Identifiable {
     }
 
     // One authored collection supplies both the browser and random generation.
-    // Palette IDs for retained legacy presets remain stable; saved wallpapers store their colors.
     static let catalog: [Self] = [
         // Default collection
         .init(1000, "Quiet Orchard", [0x182350, 0x6B61BB, 0xB6A6F0], tone: .default),
@@ -247,11 +246,8 @@ struct GradientPalette: Identifiable {
     /// Use the same operation for hover previews and committed palette choices.
     static func apply(_ stops: [GradientStop], to composition: inout WallpaperComposition) {
         composition.gradient.stops = stops
-        composition.adjustments.toneIsPaletteFilter = true
-        if composition.adjustments.tone == nil { composition.adjustments.tone = .default }
     }
 
-    // Keep a legacy preset's ID aligned with its index in LegacyCatalog.
     static let starter: [Self] = [
         .init(17, "Silver", [0x272C31, 0xC7CFD7]),
         .init(1, "Blue", [0x082C50, 0xAFD1F8]),

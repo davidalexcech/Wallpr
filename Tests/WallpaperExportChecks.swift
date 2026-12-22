@@ -58,7 +58,7 @@ enum WallpaperExportChecks {
 
     private static func checkGeneratorExports(_ composition: WallpaperComposition, directory: URL) throws {
         let size = WallpaperSize(width: 192, height: 120)
-        for id in WallpaperGeneration.version6IDs + WallpaperGeneration.version7IDs + WallpaperGeneration.version8IDs + WallpaperGeneration.version9IDs {
+        for id in WallpaperGeneration.definitions.map(\.id).filter({ ![GradientGenerator.id, WallpaperGeneration.wavesID, WallpaperGeneration.contoursID].contains($0) }) {
             var design = composition
             design.generatorID = id
             design.adjustments = WallpaperAdjustments(complexity: 60, symmetry: 35, tone: .dark)
@@ -71,6 +71,18 @@ enum WallpaperExportChecks {
             try check(pixel(exported, fractionX: 0.37, fractionY: 0.62) ==
                       pixel(rendered, fractionX: 0.37, fractionY: 0.62), "\(id) PNG preserves rendered pixels")
         }
+        var scenery = composition
+        scenery.generatorID = WallpaperGeneration.natureID
+        scenery.natureOptions = NatureOptions.preset(.desert)
+        let url = directory.appending(path: "desert-scenery.png")
+        let request = WallpaperExportRequest(composition: scenery, size: size, format: .png)
+        try WallpaperExporter.write(request, to: WallpaperExportDestination(url: url))
+        let exported = try load(url, size: size, format: .png)
+        let rendered = try GradientRenderer.image(for: scenery.gradient, width: size.width, height: size.height,
+            adjustments: scenery.adjustments, viewport: size, generatorID: scenery.generatorID,
+            natureOptions: scenery.natureOptions!, backend: .cpu)
+        try check(pixel(exported, fractionX: 0.37, fractionY: 0.62) == pixel(rendered, fractionX: 0.37, fractionY: 0.62),
+                  "Scenery export uses the selected preset")
     }
 
     private static func checkWaveStyleExports(_ composition: WallpaperComposition, directory: URL) throws {

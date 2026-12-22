@@ -1,0 +1,545 @@
+#include <metal_stdlib>
+using namespace metal;
+static float natureHash(float x, float seed) {
+    uint h = as_type<uint>(int(floor(x))) * 0x9E3779B9u;
+    h ^= as_type<uint>(int(floor(seed * 256))) * 0x85EBCA6Bu;
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+    return float(h >> 8) / 16777216.0f;
+}
+static float natureNoise(float x, float y, float seed) {
+    float ix = floor(x), iy = floor(y), fx = fract(x), fy = fract(y);
+    float u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    float a = natureHash(ix + iy * 59, seed), b = natureHash(ix + 1 + iy * 59, seed);
+    float c = natureHash(ix + (iy + 1) * 59, seed), d = natureHash(ix + 1 + (iy + 1) * 59, seed);
+    return mix(mix(a, b, u), mix(c, d, u), v);
+}
+static float natureSmooth(float a, float b, float x) {
+    float t = clamp((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3 - 2 * t);
+}
+static float natureRidge(float x, float phase, float scale) {
+    float u = x * scale + phase;
+    float spine = 1 - abs(natureNoise(u, 3.1f, phase) - 0.5f) * 2;
+    float spur = 1 - abs(natureNoise(u * 3.7f, 7.2f, phase) - 0.5f) * 2;
+    float crag = 1 - abs(natureNoise(u * 11.3f, 11.4f, phase) - 0.5f) * 2;
+    float grit = natureNoise(u * 37, 5.3f, phase);
+    return clamp(0.08f + 0.49f * spine + 0.25f * spur + 0.11f * crag + 0.055f * grit, 0.0f, 1.0f);
+}
+static float natureField(float u, float v, float seed, float balance, float bias) {
+    float local = natureNoise(u + bias, v, seed);
+    if (balance == 0) return local;
+    return mix(local, natureNoise(-u + bias, v, seed), balance * 0.5f);
+}
+static float3 natureStone(float3 surface, float u, float y, float seed, float light) {
+    float grain = natureNoise(u * 693, y * 864, seed) - 0.5f;
+    float fault = natureNoise(u * 37 + y * 5, y * 8, seed);
+    float runoff = natureNoise(u * 244 + fault * 2, y * 16, seed);
+    float band = y * 116 + u * 29 + fault * 2.7f + grain * 0.38f;
+    float joint = natureNoise(u * 49, band, seed);
+    float cut = natureSmooth(0.71f, 0.84f, joint) * natureSmooth(0.16f, 0.57f, fault);
+    float lip = natureSmooth(0.69f, 0.83f, natureNoise(u * 49, band + 0.34f, seed)) - cut;
+    float oxide = natureSmooth(0.43f, 0.77f, runoff * 0.42f + fault * 0.58f);
+    float3 patina = float3(0.089f, 0.012f, -0.058f) * oxide - float3(runoff * runoff * 0.105f);
+    return surface + patina + float3(0.15f * grain + lip * (0.05f + light * 0.17f) - cut * 0.11f);
+}
+static float pairedRidge(float x, float phase, float scale, float balance) {
+    float height = natureRidge(x, phase, scale);
+    return balance == 0 ? height : height + (natureRidge(-x, phase, scale) - height) * (balance * 0.5f);
+}
+static float3 natureSample(float2 point, constant float *p, constant uint *m) {
+    bool simple = m[19] == 2, photo = m[19] == 1;
+    float balance = p[10];
+    float x = point.x, y = point.y, seed = p[28];
+    float px = x - 0.5f, detail = clamp(p[9], 0.0f, 1.0f);
+    uint scene = m[17], flags = m[18], time = (flags >> 4) & 3;
+    bool marine = scene == 2 || scene == 5;
+    float drift = natureHash(2, seed), h = natureHash(3, seed);
+    float sunX = time == 1 ? 0.72f + 0.13f * drift :
+        time == 2 ? 0.15f + 0.13f * drift :
+        time == 3 ? 0.30f + 0.40f * drift : 0.43f + 0.14f * drift;
+    float originX = sunX;
+    sunX = mix(sunX, 0.5f, balance);
+    float sunDistance = abs(point.x - sunX);
+    float sunY = (time == 1 || time == 2) ? 0.34f + 0.035f * h :
+        0.22f + 0.035f * h;
+    float3 skyTop, skyBottom;
+    if (scene == 1) {
+        skyTop = float3(0.30f, 0.47f, 0.58f);
+        skyBottom = float3(0.97f, 0.72f, 0.50f);
+    } else if (scene == 2 || scene == 5) {
+        skyTop = float3(0.24f, 0.48f, 0.61f);
+        skyBottom = float3(0.84f, 0.78f, 0.67f);
+    } else {
+        skyTop = float3(0.24f, 0.39f, 0.49f);
+        skyBottom = float3(0.85f, 0.75f, 0.63f);
+    }
+    if (time == 1) { skyTop = float3(0.20f, 0.31f, 0.48f); skyBottom = float3(0.98f, 0.65f, 0.48f); }
+    else if (time == 2) { skyTop = float3(0.23f, 0.24f, 0.42f); skyBottom = float3(0.97f, 0.48f, 0.30f); }
+    else if (time == 3) { skyTop = float3(0.012f, 0.022f, 0.064f); skyBottom = float3(0.09f, 0.15f, 0.24f); }
+    float shift = (p[25] - 0.5f) * 0.12f;
+    float3 color = mix(skyTop, skyBottom, natureSmooth(0, 0.7f, y));
+    color += float3(shift * 0.7f, shift * 0.12f, -shift * 0.45f) * (1 - natureSmooth(0.1f, 0.8f, y));
+    if (time == 3 && y < 0.45f) {
+        float sx = (0.5f + abs(px)) * 140 + (px < 0 ? 13 * (1 - balance) : 0), sy = y * 140, ix = floor(sx), iy = floor(sy);
+        float starID = ix + iy * 401;
+            float starHash = natureHash(starID, seed + 13);
+        if (starHash > 0.987f) {
+            float star = max(0.0f, 1 - length(float2(sx - ix - 0.5f, sy - iy - 0.5f)) * 4) *
+                (1 - natureSmooth(0.30f, 0.45f, y));
+            color += float3(0.55f, 0.62f, 0.72f) * star * 0.6f;
+        }
+    }
+    if (flags & 1) {
+        float distance = length(float2(sunDistance, y - sunY));
+        float3 glow = time == 3 ? float3(0.48f, 0.60f, 0.78f) : float3(1, 0.79f, 0.53f);
+        float3 disk = time == 3 ? float3(0.79f, 0.84f, 0.84f) : float3(1, 0.91f, 0.71f);
+        float radius = time == 3 ? 0.010f : 0.018f;
+        color = mix(color, glow, (time == 3 ? 0.12f : 0.22f) * exp(-distance * 12));
+        color = mix(color, disk, 1 - natureSmooth(radius, radius + 0.003f, distance));
+    }
+    if ((flags & 2) && y < 0.48f) {
+        float warp = natureField(px * 3, y * 6, seed, balance, 0) - 0.5f;
+        float cloudShape = 0.55f * natureField(px * 6, y * 13, seed, balance, warp * 1.4f) +
+            0.30f * natureField(px * 15, y * 31, seed, balance, warp * 2) +
+            0.15f * natureField(px * 37, y * 72, seed, balance, 0);
+        float altitude = natureSmooth(0.02f, 0.11f, y) * (1 - natureSmooth(0.34f, 0.48f, y));
+        float vapor = photo ? (natureField(px * 72, y * 186, seed, balance, 0) + natureField(px * 161, y * 310, seed, balance, 0) - 1) * 0.105f : 0;
+        float density = cloudShape + vapor;
+        float opacity = altitude * (simple ? 0.33f : (photo ? 0.87f : 0.60f)) * natureSmooth(photo ? 0.42f : 0.48f, 0.68f, density);
+        float3 cloudColor = time == 3 ? float3(0.17f, 0.22f, 0.31f) :
+            (time == 0 ? float3(0.92f, 0.91f, 0.86f) : float3(1, 0.70f, 0.54f));
+        if (photo) {
+            float above = natureField(px * 15, y * 31 - 0.48f, seed, balance, warp * 2);
+            float shadow = natureSmooth(0.35f, 0.77f, above * 0.44f + density * 0.56f);
+            float edge = (1 - natureSmooth(0.53f, 0.69f, density)) * exp(-sunDistance * 5);
+            float3 tint = cloudColor * (1.07f + 0.24f * edge - 0.40f * shadow) + float3(0.0f, 0.022f, 0.052f) * shadow;
+            color = mix(color, tint, opacity);
+        } else {
+            color = mix(color, cloudColor, opacity);
+        };
+    }
+    if (scene == 1) {
+        if (photo && y > 0.21f) {
+            // A distant escarpment behind the dunes.
+            float range = pairedRidge(px, seed + 3, 3.2f, balance);
+            float horizon = 0.46f - 0.14f * range;
+            if (y > horizon) {
+                float strata = natureField(px * 134, y * 42, seed, balance, y * 17);
+                float face = natureField(px * 32, y * 14, seed, balance, strata * 0.41f);
+                float3 sandstone = mix(float3(0.31f, 0.24f, 0.28f), float3(0.86f, 0.51f, 0.29f), face + strata * 0.16f);
+                color = mix(sandstone, skyBottom, 0.39f + 0.46f * natureSmooth(0.0f, 0.145f, y - horizon));
+            }
+        }
+        for (int i = 4; i >= 0; --i) {
+            float layer = float(i);
+            float duneNoise = natureField(px * (2.3f + layer * 0.35f), layer * 4 + 8, seed, balance, 0) - 0.5f;
+            float line = 0.43f + layer * 0.12f +
+                0.08f * (sin(px * (2.5f + layer * 0.2f) + seed + layer * 1.2f) * (1 - 0.5f * balance) + sin(-px * (2.5f + layer * 0.2f) + seed + layer * 1.2f) * (0.5f * balance)) +
+                (0.014f + 0.022f * detail) * duneNoise;
+            if (y > line) {
+                float3 base = mix(float3(0.70f, 0.43f, 0.32f), float3(0.90f, 0.65f, 0.40f), layer / 5);
+                float slope = (cos(px * (2.5f + layer * 0.2f) + seed + layer * 1.2f) * (1 - 0.5f * balance) + cos(-px * (2.5f + layer * 0.2f) + seed + layer * 1.2f) * (0.5f * balance));
+                float crest = exp(-(y - line) * 42);
+                float ripples = natureField(px * 28, y * 210 + layer * 9, seed, balance, y * 11) - 0.5f;
+                float grains = natureField(px * 155, y * 220, seed + layer, balance, 0) - 0.5f;
+                float sand = simple ? 0 : ripples * (0.025f + detail * 0.020f) + grains * 0.025f;
+                float shade = 0.11f * slope + 0.10f * crest + sand;
+                color = base * (1 - shade) + float3(0.10f, 0.065f, 0.025f) * crest;
+                if (photo) {
+                    // Wind scours a steep lee face beside a long, gently rippled windward slope.
+                    float wind = originX < 0.5f ? -1.0f : 1.0f;
+                    float aspect = (0.53f * slope + 0.47f * (sin(px * 7 + layer + seed) * (1 - balance) + cos(px * 7) * balance)) * wind;
+                    float slip = natureSmooth(-0.63f, 0.49f, aspect + duneNoise * 0.64f - (y - line) * 2);
+                    float gust = natureField(px * 13, y * 18, seed, balance, layer);
+                    float ripple = sin((y - line * 0.34f) * 970 + gust * 5);
+                    float relief = ripple * 0.024f * gust + grains * 0.04f + ripples * 0.05f;
+                    color = mix(float3(0.49f, 0.30f, 0.24f), float3(0.99f, 0.74f, 0.46f), slip * 0.74f + 0.25f * crest);
+                    color += float3(relief + 0.09f * slope);
+                    color = mix(color, skyBottom, 0.48f - layer * 0.116f);
+                }
+                break;
+            }
+        }
+    } else {
+        for (int i = 3; i >= 0; --i) {
+            if (marine) { break; }
+            // Only the nearest visible range contributes to this pixel.
+            float layer = float(i);
+            if (scene == 6) {
+                float roll = natureField(px * 3.8f, layer * 3, seed, balance, 0);
+                float line = 0.49f + layer * 0.124f - 0.24f * roll;
+                if (photo) {
+                    float hummock = natureField(px * 15, layer + 9, seed, balance, 0);
+                    float brush = natureField(px * 219, layer, seed, balance, 0);
+                    line += 0.034f * (hummock - 0.5f) + 0.006f * brush;
+                }
+                if (y > line) {
+                    float3 grass = mix(float3(0.41f, 0.30f, 0.12f), float3(0.97f, 0.77f, 0.34f), roll);
+                    float blades = simple ? 0.0f : natureField(px * 397, y * 206, seed, balance, 0) * 0.097f;
+                    color = mix(grass, skyBottom, 0.71f - layer * 0.22f) + float3(blades - 0.24f * natureSmooth(line, line + 0.19f, y));
+                    if (photo) {
+                        float pasture = natureField(px * 16, y * 27, seed, balance, layer);
+                        float straw = natureField(px * 119, y * 195, seed, balance, pasture);
+                        float fold = natureField(px * 6, y * 6, seed, balance, layer + pasture * 0.24f);
+                        float lit = natureSmooth(0.03f, 0.92f, fold + roll * 0.25f - (y - line) * 1.8f);
+                        float stubble = blades + 0.11f * straw + 0.09f * pasture - 0.14f;
+                        color = mix(float3(0.32f, 0.22f, 0.12f), float3(0.94f, 0.73f, 0.35f), lit) + float3(stubble);
+                        color = mix(color, skyBottom, 0.70f - layer * 0.226f);
+                    }
+                    break;
+                }
+                continue;
+            }
+            float ridgePhase = seed + layer * 1.7f;
+            float ridgeScale = 3.4f + layer * 0.37f;
+            float valley = natureSmooth(0.01f, 0.46f, abs(px + (1 - balance) * 0.04f * sin(seed)));
+            float elevation = simple ? 0.24f + valley * 0.32f + 0.31f * natureField(px * 7, layer, seed, balance, 0) : pairedRidge(px, ridgePhase, ridgeScale, balance) * (0.68f + 0.32f * valley);
+            float relief = simple ? 0 : natureField(px * 360, layer * 3, seed, balance, 0) - 0.5f;
+            float line = 0.49f + layer * 0.090f - (0.212f + 0.08f * detail - layer * 0.039f) * elevation + relief * 0.008f;
+            if (y > line) {
+                float depth = y - line;
+                if (simple) {
+                    color = mix(float3(0.52f, 0.61f, 0.68f), float3(0.09f, 0.26f, 0.23f), layer / 3);
+                    break;
+                }
+                float warp = natureField(px * 8, y * 10, seed, balance, layer) - 0.5f;
+                float erosion = natureField(px * 27, y * 38, seed, balance, 0) - 0.5f;
+                float orientation = 1 - balance * (px < 0 ? 2 : 0);
+                float slopeX = px + orientation * (depth * (warp * 0.52f + 0.12f) + erosion * 0.017f);
+                float slope = pairedRidge(slopeX - 0.005f, ridgePhase, ridgeScale, balance) - pairedRidge(slopeX + 0.005f, ridgePhase, ridgeScale, balance);
+                float lightDirection = (originX < 0.5f ? -1.0f : 1.0f) * orientation;
+                float flutes = natureField(slopeX * 53, y * 14, seed + layer, balance, 0) - 0.5f;
+                float stone = natureField(slopeX * 152, y * 58, seed, balance, flutes * 2) - 0.5f;
+                float facet = slope * lightDirection * 7 + flutes + stone * 0.55f;
+                float light = natureSmooth(-0.15f, 0.36f, facet) * exp(-depth * 6);
+                if (!photo) {
+                    float3 near = scene == 2 ? float3(0.20f, 0.29f, 0.26f) : float3(0.085f, 0.21f, 0.18f);
+                    color = mix(float3(0.35f, 0.42f, 0.50f), near, layer / 3);
+                    color += float3(0.18f, 0.14f, 0.086f) * light + float3(stone * 0.085f + flutes * 0.08f);
+                    if (i < 2 && scene != 2) {
+                        float snowLine = 0.339f + layer * 0.055f + flutes * 0.068f + stone * 0.042f + light * 0.018f;
+                        float snow = 1 - natureSmooth(snowLine - 0.013f, snowLine + 0.008f, y);
+                        float3 snowTint = mix(float3(0.54f, 0.65f, 0.74f), float3(1.0f, 0.95f, 0.83f), light);
+                        color = mix(color, snowTint, snow * 0.93f);
+                    }
+                    if (i >= 2) {
+                        float canopy = natureField(px * 196, y * 96, seed, balance, 0) + natureField(px * 465, y * 239, seed, balance, 0) - 1;
+                        float patch = natureField(px * 19, y * 14, seed, balance, 0);
+                        color = mix(color, float3(0.06f, 0.18f, 0.15f) + float3(0.19f, 0.20f, 0.08f) * (patch + canopy * 0.5f), 0.71f);
+                    }
+                } else {
+                    // Project successive spurs down the slope. Fine ridges break up snow and the forest edge.
+                    float spur = natureField(px * 16, y * 11, seed, balance, erosion * 0.6f + layer);
+                    float ravine = abs(spur - 0.5f) * 2;
+                    float fracture = natureField(px * 85, y * 69, seed, balance, spur * 2 + stone);
+                    float debris = natureField(px * 315, y * 317, seed, balance, fracture);
+                    float reliefLight = natureSmooth(-0.15f, 0.91f, light * 0.47f + stone * 0.54f + fracture * 0.42f - ravine * 0.39f + (debris - 0.5f) * 0.3f);
+                    if (i < 2) {
+                        float snow = natureSmooth(0.0f, 0.054f, 0.389f + layer * 0.055f - y + 0.047f * (fracture - ravine) + stone * 0.037f);
+                        float3 shade = mix(float3(0.17f, 0.22f, 0.29f), float3(0.53f, 0.65f, 0.77f), snow);
+                        float3 sun = mix(float3(0.64f, 0.54f, 0.44f), float3(1.0f, 0.98f, 0.93f), snow);
+                        color = mix(shade, sun, reliefLight) + float3((debris - 0.5f) * 0.13f);
+                    } else {
+                        float cover = natureField(px * 290, y * 95, seed, balance, spur);
+                        float lit = natureSmooth(0.2f, 0.78f, spur + 0.38f * flutes + 0.27f * cover - depth * 1.8f);
+                        float leaf = (debris + cover - 1) * (0.065f + lit * 0.09f);
+                        color = mix(float3(0.033f, 0.084f, 0.10f), float3(0.245f, 0.32f, 0.18f), lit) + float3(leaf);
+                    }
+                }
+                float haze = (0.08f + 0.43f * natureSmooth(0, 0.18f, depth)) * (1 - layer / 3.7f);
+                color = mix(color, skyBottom, haze);
+                break;
+            }
+        }
+        // Rounded granite shoulders drop into a narrow glacial valley.
+        if ((scene == 0 || scene == 4) && y > 0.12f && abs(px) > 0.065f) {
+            float sideWeight = (px < 0 ? 1.0f : 0.0f);
+            float west = sideWeight + (0.5f - sideWeight) * balance;
+            float crown = 0.34f - 0.082f * west + 0.052f * (natureHash(11, seed) * (1 - west) + natureHash(12, seed) * west);
+            float joint = simple ? 0.5f : natureField(px * 58, y * 11, seed, balance, y * 3);
+            float ledge = simple ? 0.5f : natureField(px * 36, y * 149 + joint * 2, seed, balance, 0);
+            float radius = 0.19f + 0.05f * (natureHash(7, seed) * (1 - west) + natureHash(8, seed) * west);
+            float u = (abs(px) - 0.345f + (y - crown) * 0.075f) / radius;
+            float dome = crown + (0.105f - west * 0.083f) * u * u + (0.085f + west * 0.17f) * u * u * u * u * u * u;
+            float face = (abs(px) - 0.40f + 0.07f * y) / (radius + 0.045f);
+            float shoulder = face * face * face * face;
+            float summit = 0.33f - 0.158f * west + 0.066f * natureHash(6, seed) + 0.031f * shoulder + 0.23f * shoulder * shoulder;
+            float rim = (scene == 4 ? summit : dome) + joint * 0.018f + ledge * 0.007f;
+            if (photo) {
+                float spur = natureField(px * 11, 6, seed, balance, 0);
+                float talus = natureField(px * 28, 12, seed, balance, 0);
+                rim += 0.105f * (spur - 0.5f) + 0.044f * (talus - 0.5f);
+                if (scene == 0) {
+                    rim += 0.19f + 0.12f * spur;
+                }
+            }
+            float foot = 0.73f - abs(px) * 0.27f + 0.027f * joint;
+            if (y > rim && y < foot) {
+                float seam = natureField(px * 327, y * 86, seed, balance, joint * 3 + y * 17);
+                float slabs = natureField(px * 16, y * 8, seed, balance, y * 2.8f + joint * 0.38f);
+                float fissure = natureSmooth(0.68f, 0.89f, seam) * natureSmooth(0.21f, 0.58f, joint);
+                float angle = (sunX - x) * (sideWeight * 2 - 1);
+                float facet = 0.39f + 0.62f * angle + 0.48f * (slabs - 0.5f) + 0.28f * (joint - 0.5f) + 0.13f * (seam - 0.5f);
+                float sunlit = simple ? 0.45f : natureSmooth(0.25f, 0.86f, facet) * (1 - natureSmooth(rim, foot + 0.08f, y));
+                if (photo) {
+                    float plane = natureField(px * 22, y * 5, seed, balance, joint * 0.44f + y * 2);
+                    float fracture = natureSmooth(0.31f, 0.47f, plane + 0.23f * (ledge - 0.5f) + seam * 0.13f);
+                    sunlit = natureSmooth(0.31f, 0.92f, facet + 0.23f * (fracture - 0.58f)) * (1 - natureSmooth(0.39f, 0.69f, y));
+                }
+                float texture = simple ? 0 : (ledge - 0.5f) * 0.07f + (seam - 0.5f) * 0.19f - fissure * 0.12f;
+                float3 granite = mix(float3(0.27f, 0.32f, 0.37f), float3(0.89f, 0.79f, 0.64f), sunlit);
+                color = mix((photo ? natureStone(granite, abs(px), y, seed, sunlit) : granite) + float3(texture), color, natureSmooth(foot - 0.095f, foot, y));
+            }
+        }
+        if ((flags & 8) && !marine) {
+            if (scene == 3) {
+                float center = 0.50f + (1 - balance) * 0.014f * sin(seed);
+                float dx = point.x - center;
+                float lip = 0.468f + 0.023f * sin(seed) + (simple ? 0 : 0.009f * natureField(px * 65, 3, seed, balance, 0));
+                float drop = max(0.0f, y - lip);
+                float cliff = simple ? 0.5f : natureField(px * 41, y * 13, seed, balance, y * 6);
+                float cracks = simple ? 0.5f : natureField(px * 129, y * 27, seed, balance, cliff * 3);
+                float ledge = simple ? 0.5f : natureField(px * 25, y * 128 + cliff * 3, seed, balance, 0);
+                float shelf = lip - natureSmooth(0.03f, 0.22f, abs(dx)) * cliff * 0.13f;
+                float rock = cliff * 0.115f + ledge * 0.085f + cracks * 0.095f;
+                float bank = 0.706f + 0.025f * ledge + 0.3f * abs(dx);
+                if (y > shelf) {
+                    float wall = 1 - natureSmooth(0.12f, 0.36f, abs(dx));
+                    color = mix(color, float3(0.015f + rock, 0.069f + rock, 0.062f + rock), wall);
+                    if (photo) {
+                        float wet = natureSmooth(0.19f, 0.88f, cracks + ledge * 0.26f - cliff * 0.34f);
+                        float moss = natureSmooth(0.48f, 0.75f, ledge * 0.43f + cliff * 0.57f);
+                        float3 stone = mix(float3(0.11f, 0.13f, 0.14f), float3(0.35f, 0.30f, 0.25f), wet);
+                        float3 bankColor = natureStone(stone, abs(px), y, seed, wet) + float3(0.04f, 0.12f, 0.01f) * moss;
+                        color = mix(color, bankColor, wall);
+                    }
+                }
+                if (y > bank) {
+                    float ripple = simple ? 0.5f : natureField(px * 39, y * 265, seed, balance, 0);
+                    float foam = exp(-(y - bank) * 19 - abs(dx) * 9);
+                    color = mix(color, float3(0.14f, 0.34f, 0.33f) + float3(ripple * (0.12f + foam)), 1 - natureSmooth(0.19f, 0.35f, abs(dx)));
+                }
+                if (y > lip && y < bank && abs(dx) < 0.13f) {
+                    float flow = dx / (1 + drop * drop * 6) + 0.012f * ledge * drop * (1 - balance);
+                    if (photo) {
+                        float turbulence = natureField(px * 86, y * 46, seed, balance, 0);
+                        flow += dx * drop * (turbulence - 0.5f) * 2 + dx * drop * drop * 3;
+                    }
+                    float stream = simple ? 0.78f : natureNoise(abs(flow) * 104 + (flow < 0 ? 1 - balance : 0), drop * 3, seed);
+                    float spray = simple ? 0.5f : natureNoise(abs(flow) * 395 + (flow < 0 ? 1 - balance : 0), drop * 21, seed);
+                    float width = (photo ? 0.017f : 0.011f) + stream * 0.044f + spray * 0.005f;
+                    float veil = 1 - natureSmooth(width - 0.003f, width + 0.004f, abs(flow));
+                    float streak = 0.19f * stream + 0.24f * spray + (photo ? (natureField(px * 710, y * 129, seed, balance, spray) - 0.5f) * 0.24f : 0);
+                    color = mix(color, float3(0.59f + streak, 0.69f + streak, 0.68f + streak), veil * (0.26f + 0.74f * natureSmooth(0.32f, 0.65f, stream)));
+                }
+                float mist = length(float2(dx * 0.8f, (y - 0.715f) * 2.2f)) + rock * 0.23f;
+                color = mix(color, float3(0.85f, 0.91f, 0.87f), (1 - natureSmooth(0.04f, 0.155f, mist)) * 0.87f);
+            } else {
+                float shore = 0.73f + 0.025f * (sin(px * 3 + seed) * (1 - balance * 0.5f) + sin(-px * 3 + seed) * balance * 0.5f) + 0.008f * (natureField(px * 8, 5, seed, balance, 0) - 0.5f);
+                if (y > shore) {
+                    float bend = (1 - balance) * 0.094f * sin(y * 33 + seed);
+                    float wave = simple ? 0.5f : natureField(px * 23, y * 115, seed, balance, y * 3) * 0.65f +
+                        natureField(px * 61, y * 245, seed, balance, 0) * 0.35f;
+                    float ripple = natureSmooth(0.60f, 0.78f, wave) * (0.025f + 0.045f * natureSmooth(shore, 1, y));
+                    float reflectionWidth = 0.015f + 0.10f * (y - shore);
+                    float reflection = (flags & 1) ? exp(-sunDistance / reflectionWidth) * natureSmooth(0.45f, 0.75f, wave) * 0.13f : 0;
+                    if (scene == 4 && abs(px - bend) > 0.032f + (y - shore) * 0.56f + wave * 0.026f) {
+                        color = float3(0.28f, 0.36f, 0.13f) * (0.60f + wave);
+                        if (photo) {
+                            float tuft = natureField(px * 301, y * 459, seed, balance, 0);
+                            float marsh = natureField(px * 29, y * 72, seed, balance, 0);
+                            color = mix(float3(0.055f, 0.091f, 0.053f), float3(0.48f, 0.51f, 0.19f), marsh * 0.72f + tuft * 0.35f);
+                        }
+                    } else {
+                        color = mix(float3(0.20f, 0.38f, 0.41f), float3(0.36f, 0.57f, 0.57f), (y - shore) * 1.5f) + ripple + reflection;
+                        if (photo) {
+                            // Reflected tree line, cliffs and open sky, distorted by short capillary waves.
+                            float chop = natureField(px * 92, y * 876, seed, balance, wave * 2);
+                            float reflectionY = (y - shore) + (wave + chop - 1) * 0.065f;
+                            float tree = natureField(px * 168, 1, seed, balance, chop);
+                            float patch = natureField(px * 22, 3, seed, balance, wave);
+                            float forest = natureSmooth(0.032f, 0.062f, reflectionY - tree * 0.041f - patch * 0.040f);
+                            float window = 1 - natureSmooth(0.075f, 0.21f, abs(px) + (chop - 0.5f) * 0.067f);
+                            float3 shade = mix(float3(0.045f, 0.11f, 0.095f), float3(0.15f, 0.27f, 0.22f), patch);
+                            float3 reflectionColor = mix(float3(0.24f, 0.29f, 0.31f), skyBottom, window * 0.55f);
+                            color = mix(shade, reflectionColor, forest) + float3((wave + chop - 1) * 0.106f + reflection);
+                        }
+                    }
+                }
+            }
+        }
+        if (marine) {
+            float horizon = 0.49f;
+            float chop = simple ? 0.5f : natureField(px * 52, y * 370, seed, balance, y * 6);
+            float swell = simple ? 0.5f : natureField(px * 23, y * 141, seed, balance, 0);
+            if (y > horizon) {
+                float depth = natureSmooth(horizon, 0.84f, y);
+                float glint = (flags & 1) ? exp(-sunDistance * 19) * natureSmooth(0.43f, 0.82f, chop) : 0;
+                float3 sea = mix(float3(0.38f, 0.57f, 0.64f), float3(0.035f, 0.29f, 0.37f), depth);
+                float glitter = photo ? natureSmooth(0.68f, 0.96f, natureField(px * 157, y * 791, seed, balance, 0)) * 0.21f : 0;
+                float wave = (chop + swell - 1) * (0.04f + depth * 0.11f);
+                color = (flags & 8) ? sea + float3(wave + glint * 0.39f + glitter * depth) : float3(0.27f, 0.39f, 0.28f);
+                if (photo && (flags & 8)) {
+                    float fine = natureField(px * 193, y * 975, seed, balance, chop);
+                    float swellFace = natureSmooth(0.29f, 0.77f, swell + (fine - 0.5f) * 0.56f);
+                    float whitecap = natureSmooth(0.72f, 0.92f, chop * 0.45f + fine * 0.55f) * swellFace;
+                    float spray = whitecap * 0.48f + (fine - 0.5f) * 0.08f;
+                    color = mix(color, skyBottom, 0.37f * exp(-(y - horizon) * 19));
+                    color += float3((spray + 0.085f * (swellFace - 0.5f)) * depth);
+                }
+            }
+            // A series of overlapping promontories recedes into marine haze.
+            for (int i = 0; i < 4; ++i) {
+                float layer = float(i);
+                float tip = 0.86f - layer * 0.16f + 0.065f * (natureHash(layer, seed) - 0.5f);
+                float extent = tip + (0.06f - tip * 0.52f) * balance;
+                float d = scene == 5 ? extent * 0.34f - min(x, 1 - x + 0.19f * (1 - balance)) : max(extent - x, x - 1 + extent - (1 - balance));
+                float strata = simple ? 0.5f : natureField(px * 61, y * 19, seed + layer, balance, y * 18);
+                float gully = natureField(px * 13, layer, seed, balance, y * 4);
+                float height = 0.12f + layer * 0.074f;
+                float surfLine = 0.50f + layer * layer * 0.023f + d * layer * 0.29f + strata * 0.019f + height * (gully - 0.5f) * 0.24f;
+                float rise = natureSmooth(-0.02f, 0.39f, d + strata * 0.025f);
+                float top = 0.49f + layer * layer * 0.020f - height * rise * (0.42f + gully * 0.52f) - strata * 0.015f;
+                float boundary = min(d + strata * 0.017f + (y - top) * 0.17f, surfLine - y);
+                if (y > top && boundary > 0) {
+                    float gravel = simple ? 0.5f : natureField(px * 247, y * 143, seed, balance, strata * 3);
+                    float sunlit = natureSmooth(0.15f, 0.90f, 0.43f * gully + 0.42f * strata + 0.28f * gravel);
+                    float3 rock = mix(float3(0.13f, 0.16f, 0.18f), float3(0.78f, 0.65f, 0.48f), sunlit);
+                    float3 scrub = mix(float3(0.08f, 0.19f, 0.14f), float3(0.53f, 0.54f, 0.30f), sunlit);
+                    float turf = natureSmooth(0.33f, 0.54f, (surfLine - y) / (surfLine - top) + 0.27f * (gravel - 0.5f));
+                    color = mix(mix(photo ? natureStone(rock, abs(px), y, seed, sunlit) : rock, scrub, turf), skyBottom, 0.80f - layer * 0.25f);
+                } else if ((flags & 8) && y > horizon && y > top && boundary > -0.084f) {
+                    float distance = -boundary + (chop + swell - 1) * 0.018f;
+                    float foam = exp(-abs(distance) * 109) * (0.43f + chop * 0.55f);
+                    color = mix(color, float3(0.12f, 0.63f, 0.59f), 0.55f * exp(-abs(distance) * 26));
+                    color = mix(color, float3(0.92f, 0.96f, 0.93f), foam);
+                }
+            }
+        }
+        if (scene == 5 && y > 0.29f && y < 0.83f) {
+            float side = (px < 0 ? -1.0f : 1.0f) * (1 - balance);
+            float radius = 0.121f + side * 0.026f + 0.032f * natureHash(21, seed);
+            float u = (abs(px) - 0.235f - side * 0.023f) / radius;
+            float seam = simple ? 0.5f : natureField(px * 87, y * 32, seed, balance, y * 23);
+            float base = 0.683f + side * 0.086f + (photo ? 0.012f : 0.028f) * seam;
+            float spur = natureField(px * 31, y * 8, seed, balance, y * 3);
+                float roof = base - 0.254f - side * 0.042f + (photo ? 0.084f : 0.114f) * u * u * u * u + 0.038f * seam + 0.054f * spur + 0.044f * u;
+            float arch = base - 0.111f + 0.49f * u * u + 0.021f * seam;
+            if (photo) {
+                float fault = natureField(px * 14, 9, seed, balance, 0);
+                float tilt = (fault - 0.5f) * 0.14f;
+                roof += tilt + 0.012f * u * spur + 0.013f;
+                arch += 0.025f * (spur - 0.5f) + 0.06f * u * fault;
+                roof = min(roof, arch - 0.045f);
+            }
+            if (y > roof && y < base && y < arch) {
+                float light = natureSmooth(-0.15f, 0.94f, 0.27f * seam + 0.58f * spur - u * 0.39f);
+                float3 rock = mix(float3(0.10f, 0.14f, 0.17f), float3(0.68f, 0.56f, 0.39f), light);
+                color = photo ? natureStone(rock, abs(px), y, seed, light) : rock;
+            }
+            if (photo && (flags & 8) && y >= base) {
+                float wave = natureField(px * 114, y * 652, seed, balance, 0);
+                float spray = natureField(px * 334, y * 536, seed, balance, 0);
+                float width = abs(u) + (wave - 0.5f) * 0.26f;
+                float mask = natureSmooth(0.28f, 0.52f, width) * (1 - natureSmooth(0.89f, 1.32f, width));
+                float distance = y - base;
+                float foam = natureSmooth(0.15f, 0.68f, wave + spray * 0.54f - distance * 19);
+                color *= 1 - 0.59f * mask * exp(-distance * 11);
+                color = mix(color, float3(0.88f, 0.95f, 0.96f), mask * foam);
+            }
+            if (!photo && ((flags & 8) && abs(u) < 1.1f && abs(u) > 0.37f && y >= base)) {
+                color = mix(color, float3(0.83f, 0.96f, 0.94f), exp(-(y - base) * 78));
+            }
+        }
+        if ((flags & 4) && y > 0.53f) {
+            float groveX = 0.5f + abs(px);
+            float cell = floor(groveX * 32);
+            for (int offset = -1; offset <= 1; ++offset) {
+                float id = cell + float(offset);
+                float pair = 31 - id;
+                float weight = 0.5f + (px < 0 ? -0.5f : 0.5f) * (1 - balance);
+                float jitter = natureHash(id, seed) * weight + (1 - natureHash(pair, seed)) * (1 - weight);
+                float center = (id + 0.09f + 0.82f * jitter) / 32;
+                float opening = scene == 3 ? 0.22f : 0.33f;
+                float grove = natureSmooth(0.055f, opening, abs(center - 0.5f)) * (0.5f + 0.5f * natureNoise(center * 7, 4, seed));
+                float growth = natureHash(id + 17, seed) * weight + natureHash(pair + 17, seed) * (1 - weight);
+                    float height = scene == 6 ? 0.016f + 0.095f * growth : 0.19f + (0.09f + 0.19f * growth) * grove;
+                float base = scene == 6 ? 0.798f + 0.044f * jitter - 0.075f * grove : 1.01f + 0.02f * natureHash(id + 51, seed);
+                if (photo) {
+                    float cluster = natureNoise(center * 11, 7, seed);
+                    if (scene == 6) {
+                        base += 0.15f * (cluster - 0.53f) + (growth - 0.5f) * 0.065f;
+                        height *= 0.54f + cluster * 0.66f;
+                    } else {
+                        height = min(0.46f, height * (0.42f + 0.65f * cluster + 0.44f * growth));
+                    }
+                }
+                if (scene == 6 && abs(y - base) < 0.015f) {
+                        float groundX = (groveX - center - height * 0.11f) / height;
+                        float groundY = (y - base) / height;
+                        color *= 1 - 0.55f * exp(-groundX * groundX * 9 - groundY * groundY * 380);
+                    }
+                float t = 1 + (y - base) / height;
+                if (t >= 0 && t <= 1) {
+                    float dx = groveX - center + (natureHash(id + 12, seed) - 0.5f) * 0.009f * (1 - t);
+                    float tuft = simple ? 0.5f : natureNoise(groveX * 178, y * 372 + abs(dx) * 148, seed + id);
+                    float limb = simple ? 0.5f : natureNoise(dx * 51, y * 115 - abs(dx) * 87, seed + id);
+                    float species = natureHash(id + 93, seed) * weight + natureHash(pair + 93, seed) * (1 - weight);
+                    float roundness = scene == 6 ? 1.0f : (photo ? natureSmooth(0.60f, 0.95f, species) : 0.0f);
+                    float crown = sqrt(max(0.0f, 7 * t * (0.70f - t)));
+                    float profile = sqrt(t) * (1 - roundness) + crown * roundness;
+                    float needles = photo ? (natureNoise(dx * 865, y * 957, seed) - 0.5f) * 0.35f : 0.0f;
+                    float spread = min(0.024f + roundness * 0.007f, height * 0.56f);
+                        float width = min(0.031f, spread * profile * (0.32f + 0.5f * limb + 0.34f * tuft + needles));
+                        if (photo) {
+                            float branch = natureNoise(dx * 84, y * 71 - abs(dx) * 69, seed + id);
+                            float twig = natureNoise(dx * 422, y * 569, seed + id);
+                            float radial = 0.19f + branch * 0.93f + (twig - 0.5f) * 0.68f;
+                            width = min(0.03f, width * (radial + roundness * 0.17f));
+                        }
+                        if (abs(dx) < (photo ? min(0.0023f, height * 0.024f) * (0.36f + roundness) * t : 0.0023f * roundness)) {
+                            color = float3(0.13f, 0.085f, 0.046f);
+                        };
+                    if (abs(dx) < width) {
+                        float side = dx / width * (originX < 0.5f ? -1.0f : 1.0f);
+                        float lit = natureSmooth(0.46f, 1.0f, tuft * 0.57f + limb * 0.43f + side * 0.23f);
+                        color = float3(0.032f, 0.095f, 0.083f) + float3(0.16f, 0.22f, 0.10f) * lit;
+                        color += float3(natureHash(id + 82, seed) * 0.052f);
+                        if (photo || scene == 6) {
+                            color += float3(0.19f, 0.13f, -0.01f) * species * (0.21f + lit) + float3(needles * 0.24f);
+                            if (photo) {
+                                float shade = natureNoise(groveX * 62, y * 80, seed + id);
+                                float edge = natureSmooth(0.48f, 0.92f, lit + shade * 0.54f);
+                                color *= 0.52f + shade * 0.56f;
+                                color += float3(0.18f, 0.15f, 0.063f) * edge;
+                            }
+                        };
+                    }
+                }
+            }
+        }
+    }
+    if (photo) {
+        float contrast = time == 3 ? 1.03f : 1.14f;
+        color = color * contrast - float3(0.30f * (contrast - 1));
+        if ((flags & 1) && time != 3) {
+            float glow = exp(-sqrt(sunDistance * sunDistance * 2 + (y - sunY) * (y - sunY)) * 8);
+            color += float3(1.0f, 0.77f, 0.43f) * (glow * (time == 0 ? 0.18f : 0.45f));
+        }
+    } else if (!simple) {
+        float sweep = natureField(px * 17, y * 23, seed + 5, balance, 0) - 0.5f;
+        float dab = natureField(px * 89, y * 260 + sweep * 5, seed + 21, balance, y * 34);
+        float bristle = natureField(px * 164, y * 540 + sweep * 9, seed + 37, balance, -y * 31);
+        float pigment = (natureSmooth(0.26f, 0.74f, dab) - 0.5f) * 0.55f + (bristle - 0.5f) * 0.8f;
+        color += color * (pigment * (0.061f + 0.085f * detail));
+    }
+    float ground = photo && time == 3 ? natureSmooth(0.09f, 0.26f, y) : natureSmooth(0.30f, 0.50f, y);
+    if (time == 1) color = mix(color, color * float3(1.12f, 0.88f, 0.76f), ground * 0.55f);
+    else if (time == 2) color = mix(color, color * float3(1.18f, 0.76f, 0.60f), ground * 0.65f);
+    else if (time == 3) color = mix(color, color * float3(0.20f, 0.27f, 0.43f), ground * 0.90f);
+    return color;
+}

@@ -11,15 +11,61 @@ enum GradientGPUChecks {
             return
         }
         guard GradientGPU.isAvailable else { throw Failure(description: "Metal device exists but the compute pipeline did not load") }
-        let generators = [GradientGenerator.id, WallpaperGeneration.orbID, WallpaperGeneration.wavesID, WallpaperGeneration.causticsID,
+        // Check scene geometry and feature switches on both renderers, including crops.
+        for scene in NatureScene.allCases {
+            for seed: UInt64 in [719, 1701, UInt64.max, 117, 392] {
+                let wallpaper = GradientGenerator.generate(seed: seed, selection: .linear)
+                var options = NatureOptions.preset(scene)
+                if seed == 1701 { options.showClouds = false; options.showSun = false }
+                options.timeOfDay = seed == 719 ? .sunrise : seed == 1701 || seed == 392 ? .sunset : seed == 117 ? .day : .night
+                options.style = seed == 719 ? .simple : seed == 1701 ? .oilPainting : .photorealistic
+                let symmetry: Double = seed == 719 ? 50 : seed == 117 ? 100 : seed == 1701 ? 20 : seed == 392 ? 37 : 0
+                let look = WallpaperAdjustments(saturation: 17, complexity: 55, symmetry: symmetry)
+                func nature(_ backend: GradientRenderer.Backend) throws -> Data {
+                    let result = try GradientRenderer.image(for: wallpaper, width: 191, height: 163,
+                        framing: ArtworkTransform(x: 0.05, y: -0.07, scale: 1.15, rotation: 9),
+                        adjustments: look, viewport: WallpaperSize(width: 3024, height: 1964),
+                        generatorID: WallpaperGeneration.natureID, natureOptions: options, backend: backend)
+                    guard let pixels = result.dataProvider?.data else { throw Failure(description: "Missing scenery pixels") }
+                    return pixels as Data
+                }
+                let cpu = try nature(.cpu), gpu = try nature(.gpu)
+                var sum = 0, outliers = 0
+                for (a, b) in zip(cpu, gpu) {
+                    let delta = abs(Int(a) - Int(b))
+                    sum += delta
+                    if delta > 8 { outliers += 1 }
+                }
+                guard cpu.count == gpu.count, Double(sum) / Double(cpu.count) < 0.5,
+                      Double(outliers) / Double(cpu.count) < 0.01 else {
+                    throw Failure(description: "Nature Metal parity failed for \(scene), seed \(seed): mean \(Double(sum) / Double(cpu.count)), outliers \(outliers)")
+                }
+            }
+        }
+        do {
+            let wallpaper = GradientGenerator.generate(seed: 233)
+            var moon = WallpaperObject(kind: .planet, center: GradientPoint(x: 0.5, y: 0.5), radius: 0.22)
+            moon.planetModel = .moon
+            func renderMoon(_ backend: GradientRenderer.Backend) throws -> Data {
+                let image = try GradientRenderer.image(for: wallpaper, width: 129, height: 137,
+                    generatorID: WallpaperGeneration.planetsID, objects: [moon], backend: backend)
+                guard let pixels = image.dataProvider?.data else { throw Failure(description: "Missing Moon pixels") }
+                return pixels as Data
+            }
+            let cpu = try renderMoon(.cpu), gpu = try renderMoon(.gpu)
+            let total = zip(cpu, gpu).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+            guard Double(total) / Double(cpu.count) < 0.1 else {
+                throw Failure(description: "Moon Metal parity failed: mean \(Double(total) / Double(cpu.count))")
+            }
+        }
+        let generators = [GradientGenerator.id, WallpaperGeneration.wavesID, WallpaperGeneration.causticsID,
                           WallpaperGeneration.prismsID, WallpaperGeneration.liquidInkID,
                           WallpaperGeneration.liquidMetalID, WallpaperGeneration.dichroicFilmID,
                           WallpaperGeneration.contoursID, WallpaperGeneration.layeredPaperID,
-                          WallpaperGeneration.glassArcsID, WallpaperGeneration.magneticFieldsID,
+                          WallpaperGeneration.magneticFieldsID,
                           WallpaperGeneration.auroraID, WallpaperGeneration.planetsID,
                           WallpaperGeneration.starfieldID, WallpaperGeneration.earthID]
         let framing = ArtworkTransform(x: 0.1, y: -0.07, scale: 1.3, rotation: 17)
-        let bend = ArtworkWarp(center: GradientPoint(x: 0.4, y: 0.6), dx: 0.04, dy: -0.03)
         let look = WallpaperAdjustments(saturation: 17, grain: 23, complexity: 56, symmetry: 20, tone: .light)
         for (number, id) in generators.enumerated() {
             let styles: [WaveStyle] = id == WallpaperGeneration.wavesID || id == WallpaperGeneration.causticsID || id == WallpaperGeneration.layeredPaperID ? WaveStyle.allCases : [.flowing]
@@ -33,7 +79,7 @@ enum GradientGPUChecks {
                         func render(_ backend: GradientRenderer.Backend) throws -> Data {
                             let image = try GradientRenderer.image(for: wallpaper, width: 129, height: 137,
                                 framing: framing, adjustments: look, viewport: WallpaperSize(width: 3024, height: 1964),
-                                generatorID: id, warp: bend, waveStyle: style, contourStyle: contour,
+                                generatorID: id, waveStyle: style, contourStyle: contour,
                                 objects: objects, prismStyle: prism, magneticStyle: magnetic, backend: backend)
                             guard let bytes = image.dataProvider?.data else { throw Failure(description: "Missing image pixels") }
                             return bytes as Data
@@ -114,7 +160,7 @@ enum GradientGPUChecks {
             }
         }
         for id in [WallpaperGeneration.auroraID, WallpaperGeneration.magneticFieldsID,
-                   WallpaperGeneration.layeredPaperID, WallpaperGeneration.glassArcsID] {
+                   WallpaperGeneration.layeredPaperID] {
             var layers = WallpaperObject.generated(for: id, seed: 54, symmetry: 20)!
             layers[0].center.x += 0.08
             layers[0].rotation = 29
@@ -179,12 +225,12 @@ enum GradientGPUChecks {
             throw Failure(description: "Cancelled GPU render unexpectedly completed")
         } catch is CancellationError {}
         let (started, signal) = AsyncStream<Void>.makeStream()
-        let layers = WallpaperObject.generated(for: WallpaperGeneration.glassArcsID, seed: 55, symmetry: 0)
+        let layers = WallpaperObject.generated(for: WallpaperGeneration.planetsID, seed: 55, symmetry: 0)
         let inFlight = Task.detached { () throws -> CGImage in
             signal.yield(())
             signal.finish()
             return try GradientRenderer.image(for: wallpaper, width: 6144, height: 6144,
-                                              generatorID: WallpaperGeneration.glassArcsID,
+                                              generatorID: WallpaperGeneration.planetsID,
                                               objects: layers, backend: .gpu)
         }
         var iterator = started.makeAsyncIterator()

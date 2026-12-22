@@ -21,6 +21,8 @@ struct PatternContext {
     let contourStyle: ContourStyle
     let prismStyle: PrismStyle
     let magneticStyle: MagneticStyle
+    let natureOptions: NatureOptions
+    let starfieldStyle: StarfieldStyle
     let prismOffset: Double
     let causticsFrequency: Double
     let causticsDistortion: Double

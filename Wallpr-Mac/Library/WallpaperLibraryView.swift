@@ -29,6 +29,7 @@ struct WallpaperLibraryView: View {
     @State private var deleteTarget: SavedWallpaper?
     @State private var operationError: String?
     @State private var isWorking = false
+    @State private var restoreURL: URL?
 
     private var selectedEntry: SavedWallpaper? {
         filteredEntries.first { $0.id == selected }
@@ -144,6 +145,7 @@ struct WallpaperLibraryView: View {
                         }
                     }
                     Button("Save Backup…") { backup() }
+                    Button("Restore Backup…") { chooseBackup() }
                 }
                 Button("Close") { dismiss() }.opacity(embedded ? 0 : 1).disabled(embedded)
                     .keyboardShortcut(.cancelAction)
@@ -199,6 +201,36 @@ struct WallpaperLibraryView: View {
         )) {
             Button("OK") { operationError = nil }
         } message: { Text(operationError ?? "") }
+        .alert("Replace Library?", isPresented: Binding(
+            get: { restoreURL != nil }, set: { if !$0 { restoreURL = nil } }
+        ), presenting: restoreURL) { url in
+            Button("Cancel", role: .cancel) { restoreURL = nil }
+            Button("Replace Library", role: .destructive) { restore(url) }
+        } message: { _ in
+            Text("The backup will replace all wallpapers in your current library. History and the current draft are not changed. Save a backup first if you want to keep your current library.")
+        }
+    }
+
+    private func chooseBackup() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.begin { response in
+            if response == .OK { restoreURL = panel.url }
+        }
+    }
+
+    private func restore(_ url: URL) {
+        restoreURL = nil
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                try await WallpaperLibrary.shared.restoreBackup(from: url)
+                selected = nil
+                NotificationCenter.default.post(name: .wallpaperLibraryChanged, object: nil)
+            } catch { operationError = error.localizedDescription }
+        }
     }
 
     private func backup() {

@@ -20,6 +20,7 @@ extension Notification.Name {
 }
 
 actor WallpaperLibrary {
+    private static let currentVersion = 23
     static let shared = WallpaperLibrary(directory: URL.applicationSupportDirectory.appending(path: "Wallpr"))
 
     enum LibraryError: LocalizedError {
@@ -41,12 +42,12 @@ actor WallpaperLibrary {
     private struct Version: Decodable { let version: Int }
 
     private struct Archive: Codable {
-        var version = 1
+        var version = WallpaperLibrary.currentVersion
         var entries: [SavedWallpaper] = []
 
         init(entries: [SavedWallpaper]) {
             self.entries = entries
-            version = entries.map { WallpaperLibrary.archiveVersion(for: $0.composition) }.max() ?? 1
+            version = WallpaperLibrary.currentVersion
         }
     }
 
@@ -56,17 +57,17 @@ actor WallpaperLibrary {
 
         init(entries: [HistoryWallpaper]) {
             self.entries = entries
-            version = entries.map { WallpaperLibrary.archiveVersion(for: $0.composition) }.max() ?? 1
+            version = WallpaperLibrary.currentVersion
         }
     }
 
     private struct Draft: Codable {
-        var version = 1
+        var version = WallpaperLibrary.currentVersion
         let composition: WallpaperComposition
 
         init(composition: WallpaperComposition) {
             self.composition = composition
-            version = WallpaperLibrary.archiveVersion(for: composition)
+            version = WallpaperLibrary.currentVersion
         }
     }
 
@@ -81,14 +82,61 @@ actor WallpaperLibrary {
 
     func location() -> URL { file }
 
+    /// Find older or unreadable stores without touching data from a newer app.
+    func outdatedStores() throws -> [String] {
+        try [file, historyFile, draftFile].compactMap { url in
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            let data = try Data(contentsOf: url)
+            let decoder = JSONDecoder()
+            guard let version = try? decoder.decode(Version.self, from: data).version else { return url.lastPathComponent }
+            if version < Self.currentVersion { return url.lastPathComponent }
+            if version > Self.currentVersion { return nil }
+            if url == file {
+                guard let archive = try? decoder.decode(Archive.self, from: data),
+                      archive.entries.allSatisfy({ Self.supports($0.composition) }),
+                      Set(archive.entries.map(\.id)).count == archive.entries.count else { return url.lastPathComponent }
+            } else if url == historyFile {
+                guard let archive = try? decoder.decode(HistoryArchive.self, from: data),
+                      archive.entries.allSatisfy({ Self.supports($0.composition) }),
+                      Set(archive.entries.map(\.id)).count == archive.entries.count else { return url.lastPathComponent }
+            } else {
+                guard let draft = try? decoder.decode(Draft.self, from: data), Self.supports(draft.composition) else { return url.lastPathComponent }
+            }
+            return nil
+        }
+    }
+
+    func resetOutdatedStores(_ names: [String]) throws {
+        let allowed = [file, historyFile, draftFile]
+        let outdated = try Set(outdatedStores())
+        // Recheck immediately before the move, so a newer file is never replaced.
+        guard Set(names).isSubset(of: outdated) else { throw LibraryError.invalidComposition }
+        for url in allowed where names.contains(url.lastPathComponent) {
+            let backup = directory.appending(path: "\(url.lastPathComponent).backup-\(UUID().uuidString)")
+            try FileManager.default.moveItem(at: url, to: backup)
+            if url == file { try write(Archive(entries: []), to: url) }
+            if url == historyFile { try write(HistoryArchive(entries: []), to: url) }
+        }
+    }
+
     func backup(to destination: URL) throws {
         let data = try Data(contentsOf: file)
         try data.write(to: destination, options: .atomic)
     }
 
+    func restoreBackup(from source: URL) throws {
+        guard let archive = try read(Archive.self, from: source),
+              archive.entries.allSatisfy({ Self.supports($0.composition) }),
+              Set(archive.entries.map(\.id)).count == archive.entries.count else {
+            throw LibraryError.invalidComposition
+        }
+        // Validate before touching the current library; preserve the archive version.
+        try write(archive, to: file)
+    }
+
     func entries() throws -> [SavedWallpaper] {
         guard let archive = try read(Archive.self, from: file) else { return [] }
-        guard archive.entries.allSatisfy({ $0.composition.isValid }),
+        guard archive.entries.allSatisfy({ Self.supports($0.composition) }),
               Set(archive.entries.map(\.id)).count == archive.entries.count else {
             throw LibraryError.invalidComposition
         }
@@ -96,7 +144,7 @@ actor WallpaperLibrary {
     }
 
     func save(_ composition: WallpaperComposition, named name: String) throws {
-        guard composition.isValid else { throw LibraryError.invalidComposition }
+        guard Self.supports(composition) else { throw LibraryError.invalidComposition }
         let name = try validatedName(name)
         var entries = try entries()
         entries.insert(SavedWallpaper(id: UUID(), name: name, savedAt: .now, composition: composition), at: 0)
@@ -139,7 +187,7 @@ actor WallpaperLibrary {
 
     func history() throws -> [HistoryWallpaper] {
         guard let archive = try read(HistoryArchive.self, from: historyFile) else { return [] }
-        guard archive.entries.allSatisfy({ $0.composition.isValid }),
+        guard archive.entries.allSatisfy({ Self.supports($0.composition) }),
               Set(archive.entries.map(\.id)).count == archive.entries.count else {
             throw LibraryError.invalidComposition
         }
@@ -152,7 +200,7 @@ actor WallpaperLibrary {
 
     func recordGenerations(_ generations: [(WallpaperComposition, String)]) throws {
         guard !generations.isEmpty else { return }
-        guard generations.allSatisfy({ $0.0.isValid }) else { throw LibraryError.invalidComposition }
+        guard generations.allSatisfy({ Self.supports($0.0) }) else { throw LibraryError.invalidComposition }
         var items = try history()
         let additions = generations.map { composition, action in
             HistoryWallpaper(id: UUID(), action: action, generatedAt: .now, composition: composition)
@@ -169,15 +217,19 @@ actor WallpaperLibrary {
 
     func active() throws -> WallpaperComposition? {
         guard let draft = try read(Draft.self, from: draftFile) else { return nil }
-        guard draft.composition.isValid else { throw LibraryError.invalidComposition }
+        guard Self.supports(draft.composition) else { throw LibraryError.invalidComposition }
         return draft.composition
     }
 
     func saveActive(_ composition: WallpaperComposition) throws {
-        guard composition.isValid else { throw LibraryError.invalidComposition }
-        // An older app must leave a draft it cannot read intact.
+        guard Self.supports(composition) else { throw LibraryError.invalidComposition }
+        // Leave an unsupported or damaged draft intact.
         _ = try active()
         try write(Draft(composition: composition), to: draftFile)
+    }
+
+    private static func supports(_ composition: WallpaperComposition) -> Bool {
+        composition.isValid && WallpaperGeneration.definition(for: composition.generatorID) != nil
     }
 
     private func read<Value: Decodable>(_ type: Value.Type, from file: URL) throws -> Value? {
@@ -189,7 +241,7 @@ actor WallpaperLibrary {
         }
         let decoder = JSONDecoder()
         let version = try decoder.decode(Version.self, from: data).version
-        guard (1...21).contains(version) else { throw LibraryError.unsupportedVersion(version) }
+        guard version == Self.currentVersion else { throw LibraryError.unsupportedVersion(version) }
         return try decoder.decode(type, from: data)
     }
 
@@ -199,29 +251,4 @@ actor WallpaperLibrary {
         try data.write(to: file, options: .atomic)
     }
 
-    private static func archiveVersion(for composition: WallpaperComposition) -> Int {
-        let look = composition.adjustments
-        if look.grainUsesExpandedRange || composition.generatorID == WallpaperGeneration.orbID { return 21 }
-        if look.toneIsPaletteFilter { return 20 }
-        if composition.deviceFittings != DeviceFittings() || composition.prismStyle == .wavyLines { return 19 }
-        if look.glassPanes > 0 || look.tone == .oled || (composition.generatorID == WallpaperGeneration.layeredPaperID && composition.waveStyle != .flowing) { return 18 }
-        if (WallpaperGeneration.isSpace(composition.generatorID) && look.complexity > 100) ||
-            composition.objects?.contains(where: { $0.planetModel != nil || $0.surfaceRotation != nil }) == true { return 17 }
-        if composition.magneticStyle != .filaments || composition.objects?.contains(where: { $0.kind == .paperLayer }) == true { return 16 }
-        if composition.generatorID == WallpaperGeneration.causticsID && composition.waveStyle != .flowing { return 15 }
-        if composition.objects != nil { return 14 }
-        if look.tone == .dark || look.tone == .light || !composition.brushStrokes.isEmpty { return 13 }
-        if composition.contourStyle == .layered { return 12 }
-        if composition.contourStyle == .legacyLayered { return 11 }
-        if composition.waveStyle != .flowing { return 10 }
-        let generatorVersion = WallpaperGeneration.definition(for: composition.generatorID)?.minimumArchiveVersion ??
-            (composition.generatorID == GradientGenerator.id ? 1 : 2)
-        if generatorVersion >= 6 { return generatorVersion }
-        if !composition.extraWarps.isEmpty { return 5 }
-        if composition.warp != ArtworkWarp() { return 4 }
-        if generatorVersion >= 3 || look.tone != nil || look.blur != 0 ||
-            look.complexity != 0 || look.symmetry != 0 || look.locks.contains(.blur) ||
-            look.locks.contains(.complexity) || look.locks.contains(.symmetry) { return 3 }
-        return composition.generatorID != GradientGenerator.id || composition.exportFormat == .heif ? 2 : 1
-    }
 }

@@ -61,38 +61,70 @@ enum SpacePattern {
         let dust = 0.5 + 0.5 * sin(x * 29 - y * 17 + context.phase) * sin(y * 31 + x * 9)
         let milkyWay = exp(-band * band * 30) * (0.24 + 0.42 * clouds) * (0.70 + 0.30 * dust)
         let star = starLight(x: x, y: y, seed: context.wallpaper.seed, complexity: detail)
-        var color = SIMD3(0.008, 0.012, 0.035) + SIMD3(0.30, 0.28, 0.48) * milkyWay + SIMD3(repeating: star * 0.8)
+        let rich = !isPlanets && !isEarth
+        var color = SIMD3(0.008, 0.012, 0.035) + SIMD3(0.30, 0.28, 0.48) * (rich ? 0 : milkyWay) + SIMD3(repeating: star * 0.8)
+        if rich {
+            let spread = 1 - context.symmetry * 0.75
+            let cx = 0.18 * sin(context.phase) * spread, cy = 0.15 * cos(context.phase * 0.7) * spread
+            let dx = x - cx, dy = y - cy
+            let firstCloud = exp(-(dx * dx * 6 + dy * dy * 11))
+            let secondCloud = exp(-((x + cx + 0.27) * (x + cx + 0.27) * 14 + (y + cy - 0.23) * (y + cy - 0.23) * 16))
+            let envelope = min(1, firstCloud + 0.65 * secondCloud)
+            let cloud = 0.5 + 0.5 * sin(x * 13 + sin(y * 17 + context.phase) * 2) * cos(y * 19 - x * 7)
+            let wisps = 0.5 + 0.5 * sin(x * 27 - y * 21 + sin(x * 9 + y * 12)) * cos(y * 35 + x * 11)
+            let dustLane = pow(0.5 + 0.5 * sin(x * 7 + sin(y * 10 + context.phase) * 2.4) * cos(y * 9 - x * 5), 3)
+            let tint = 0.5 + 0.5 * sin(x * 4 - y * 9 + context.phase)
+            let glow = envelope * (0.18 + 0.52 * cloud + 0.20 * wisps) * (1 - 0.72 * dustLane)
+            let warm: SIMD3<Double>
+            let cool: SIMD3<Double>
+            switch context.wallpaper.seed % 3 {
+            case 0: warm = SIMD3(0.48, 0.08, 0.26); cool = SIMD3(0.035, 0.20, 0.48)
+            case 1: warm = SIMD3(0.48, 0.23, 0.10); cool = SIMD3(0.05, 0.24, 0.27)
+            default: warm = SIMD3(0.39, 0.14, 0.28); cool = SIMD3(0.10, 0.30, 0.35)
+            }
+            color += (warm * tint + cool * (1 - tint)) * glow * (context.starfieldStyle == .nebula ? 1.4 : 0.35)
+            color += richStar(x: x, y: y, seed: context.wallpaper.seed ^ 0xA785, complexity: detail)
+            color += brightStar(x: x, y: y, seed: context.wallpaper.seed)
+        }
 
         if let objects = context.objects {
             for layer in objects where layer.object.kind == .planet || layer.object.kind == .earth {
                 let (localX, localY) = layer.local(input.point)
                 let dx = localX / layer.object.radius, dy = localY / layer.object.radius
                 let distanceSquared = dx * dx + dy * dy
-                let model = layer.object.kind == .earth ? PlanetModel.earth : (layer.object.planetModel ?? (layer.object.variant == 0 ? .jupiter : .mars))
+                let model = layer.object.kind == .earth ? PlanetModel.earth : layer.object.planetModel
+                if distanceSquared < 1 {
+                    let z = sqrt(max(0, 1 - distanceSquared))
+                    let longitude = atan2(dx, max(0.00001, z)) +
+                        layer.object.surfaceRotation * .pi / 180
+                    let latitude = asin((-1...1).clamping(-dy))
+                    let surface = planetColor(model, longitude: longitude, latitude: latitude, complexity: detail)
+                    let incidence = max(0, min(1, z * 0.86 - dx * 0.42 - dy * 0.22))
+                    let light = 0.11 + 0.89 * pow(incidence, 0.85)
+                    color = surface * light
+                    let atmosphere: SIMD3<Double> = model == .earth ? SIMD3(0.08, 0.38, 0.90) :
+                        model == .venus ? SIMD3(0.55, 0.34, 0.12) :
+                        model == .neptune || model == .uranus ? SIMD3(0.10, 0.35, 0.55) :
+                        model == .jupiter || model == .saturn ? SIMD3(0.28, 0.22, 0.14) : .zero
+                    color += atmosphere * pow(max(0, 1 - z), 3) * (0.08 + 0.16 * incidence)
+                } else if model == .earth || model == .venus || model == .neptune || model == .uranus {
+                    let atmosphere: SIMD3<Double> = model == .earth ? SIMD3(0.12, 0.40, 0.85) :
+                        model == .venus ? SIMD3(0.45, 0.27, 0.10) : SIMD3(0.10, 0.28, 0.52)
+                    let haze = exp(-abs(sqrt(distanceSquared) - 1) * 55) * 0.08
+                    color += atmosphere * haze
+                }
                 // Saturn's inclined rings pass behind the planet and in front of its lower half.
                 if model == .saturn {
                     let ringY = (dy + dx * 0.22) / 0.28
                     let ringDistance = hypot(dx, ringY)
-                    if (1.13...1.8).contains(ringDistance), distanceSquared >= 1 || dy > 0 {
-                        let bands = 0.55 + 0.2 * sin(ringDistance * 75)
-                        color = color * 0.35 + SIMD3(0.68, 0.59, 0.45) * bands
+                    if (1.13...1.8).contains(ringDistance), distanceSquared >= 1 || dy + dx * 0.22 > 0 {
+                        let bands = 0.60 + 0.12 * sin(ringDistance * 73) + 0.07 * sin(ringDistance * 151) + 0.035 * sin(ringDistance * 319)
+                        let gap = 1 - 0.68 * exp(-pow((ringDistance - 1.53) / 0.018, 2))
+                        let edge = min(1, max(0, min((ringDistance - 1.13) * 35, (1.8 - ringDistance) * 35)))
+                        let shadow = dx > 0.8 ? 0.48 * exp(-pow((dy + dx * 0.22) / 0.12, 2)) : 0
+                        let opacity = 0.66 * edge * gap
+                        color = color * (1 - opacity) + SIMD3(0.73, 0.64, 0.50) * bands * (1 - shadow) * opacity
                     }
-                }
-                if distanceSquared < 1 {
-                    let z = sqrt(max(0, 1 - distanceSquared))
-                    let longitude = atan2(dx, max(0.00001, z)) +
-                        (layer.object.surfaceRotation ?? context.phase * 180 / .pi) * .pi / 180
-                    let latitude = asin((-1...1).clamping(-dy))
-                    let surface = planetColor(model, longitude: longitude, latitude: latitude, complexity: detail)
-                    let light = max(0.07, min(1, 0.22 + 0.78 * (z * 0.86 - dx * 0.42 - dy * 0.22)))
-                    color = surface * light
-                    if model == .earth {
-                        let haze = pow(max(0, 1 - z), 3) * 0.20
-                        color += SIMD3(0.05, 0.22, 0.42) * haze
-                    }
-                } else if model == .earth {
-                    let haze = exp(-abs(sqrt(distanceSquared) - 1) * 40) * 0.10
-                    color += SIMD3(0.12, 0.40, 0.85) * haze
                 }
             }
         }
@@ -102,7 +134,7 @@ enum SpacePattern {
     static func texture(for model: PlanetModel) -> PlanetTexture? {
         switch model {
         case .earth: earthTexture
-        case .mercury: mercuryTexture
+        case .mercury, .moon: mercuryTexture
         case .venus: venusTexture
         case .mars: marsTexture
         case .jupiter: jupiterTexture
@@ -119,7 +151,7 @@ enum SpacePattern {
         let fine = sin(longitude * 19 + latitude * 13) * cos(latitude * 23 - longitude * 11)
         let surface = 0.5 + 0.28 * variation + 0.12 * fine
         switch model {
-        case .mercury: return SIMD3(0.43, 0.41, 0.39) * (0.65 + surface * 0.7)
+        case .mercury, .moon: return SIMD3(0.43, 0.41, 0.39) * (0.65 + surface * 0.7)
         case .venus: return SIMD3(0.78, 0.65, 0.43) * (0.75 + 0.20 * sin(latitude * 10 + variation))
         case .mars: return SIMD3(0.69, 0.31, 0.18) * (0.65 + surface * 0.7) + SIMD3(repeating: pow(abs(sin(latitude)), 18) * 0.35)
         case .jupiter, .saturn:
@@ -130,6 +162,41 @@ enum SpacePattern {
         case .neptune: return SIMD3(0.13, 0.30, 0.72) * (0.8 + 0.18 * variation)
         case .earth: return SIMD3(0.08, 0.20, 0.34)
         }
+    }
+
+    private static func brightStar(x: Double, y: Double, seed: UInt64) -> SIMD3<Double> {
+        let sx = x * 28, sy = y * 28
+        let ix = Int64(floor(sx)), iy = Int64(floor(sy))
+        var hash = UInt64(bitPattern: ix) &* 0x9E3779B97F4A7C15 ^ UInt64(bitPattern: iy) &* 0xBF58476D1CE4E5B9 ^ (seed ^ 0xD357)
+        hash = (hash ^ (hash >> 30)) &* 0xBF58476D1CE4E5B9
+        hash = (hash ^ (hash >> 27)) &* 0x94D049BB133111EB
+        hash ^= hash >> 31
+        guard Double(hash & 0xFFFF) / 65535 < 0.025 else { return .zero }
+        let dx = sx - floor(sx) - (0.15 + 0.70 * Double((hash >> 16) & 255) / 255)
+        let dy = sy - floor(sy) - (0.15 + 0.70 * Double((hash >> 24) & 255) / 255)
+        let d = hypot(dx, dy)
+        let light = max(0, 1 - d / 0.15) * 0.95 + max(0, 1 - d / 0.15) * 0.24
+        let warm = Double((hash >> 40) & 255) / 255
+        return (SIMD3(0.66, 0.81, 1.0) * (1 - warm) + SIMD3(1.0, 0.78, 0.56) * warm) * light
+    }
+
+    private static func richStar(x: Double, y: Double, seed: UInt64, complexity: Double) -> SIMD3<Double> {
+        let sx = x * 260.7, sy = y * 260.7
+        let ix = Int64(floor(sx)), iy = Int64(floor(sy))
+        var hash = UInt64(bitPattern: ix) &* 0x9E3779B97F4A7C15 ^ UInt64(bitPattern: iy) &* 0xBF58476D1CE4E5B9 ^ seed
+        hash = (hash ^ (hash >> 30)) &* 0xBF58476D1CE4E5B9
+        hash = (hash ^ (hash >> 27)) &* 0x94D049BB133111EB
+        hash ^= hash >> 31
+        guard Double(hash & 0xFFFF) / 65535 < 0.10 + 0.35 * complexity else { return .zero }
+        let fx = 0.15 + 0.70 * Double((hash >> 16) & 255) / 255, fy = 0.15 + 0.70 * Double((hash >> 24) & 255) / 255
+        let distance = hypot(sx - floor(sx) - fx, sy - floor(sy) - fy)
+        let size = Double((hash >> 40) & 255) / 255
+        let brightness = 0.18 + 0.82 * pow(Double((hash >> 32) & 255) / 255, 2)
+        let core = max(0, 1 - distance * (12 - 5.34 * size))
+        let halo = max(0, 1 - distance / 0.15) * 0.16 * size * size
+        let temperature = Double((hash >> 48) & 255) / 255
+        let tint = SIMD3(1.0, 0.55, 0.28) * (1 - temperature) + SIMD3(0.48, 0.68, 1.0) * temperature
+        return tint * brightness * (core + halo)
     }
 
     // Stable artwork-space cells keep the star catalogue fixed across preview and export sizes.
@@ -143,7 +210,7 @@ enum SpacePattern {
         hash ^= hash >> 31
         let selection = Double(hash & 0xFFFF) / 65535
         guard selection < 0.06 + 0.25 * complexity else { return 0 }
-        let fx = Double((hash >> 16) & 255) / 255, fy = Double((hash >> 24) & 255) / 255
+        let fx = 0.15 + 0.70 * Double((hash >> 16) & 255) / 255, fy = 0.15 + 0.70 * Double((hash >> 24) & 255) / 255
         let distance = hypot(sx - floor(sx) - fx, sy - floor(sy) - fy)
         let brightness = 0.35 + 0.65 * Double((hash >> 32) & 255) / 255
         return brightness * max(0, 1 - distance * 7)

@@ -37,14 +37,14 @@ struct GradientPreview: View {
         let sampleSize: WallpaperSize
         let refine: Bool
         let generatorID: String
-        let warp: ArtworkWarp
-        let extraWarps: [ArtworkWarp]
         let waveStyle: WaveStyle
         let contourStyle: ContourStyle
         let brushStrokes: [BrushStroke]
         let objects: [WallpaperObject]?
         let prismStyle: PrismStyle
         let magneticStyle: MagneticStyle
+        let natureOptions: NatureOptions
+        let starfieldStyle: StarfieldStyle
     }
 
     // Reuse recently viewed thumbnails when switching tabs or scrolling back.
@@ -61,7 +61,7 @@ struct GradientPreview: View {
         return Request(gradient: composition.gradient, framing: composition.framing,
                        adjustments: adjustments, viewport: viewport,
                        sampleSize: viewport.downsampled(by: divisor), refine: !isThumbnail && !isEditing, generatorID: composition.generatorID,
-                       warp: composition.warp, extraWarps: composition.extraWarps, waveStyle: composition.waveStyle, contourStyle: composition.contourStyle, brushStrokes: composition.brushStrokes, objects: composition.objects, prismStyle: composition.prismStyle, magneticStyle: composition.magneticStyle)
+                       waveStyle: composition.waveStyle, contourStyle: composition.contourStyle, brushStrokes: composition.brushStrokes, objects: composition.objects, prismStyle: composition.prismStyle, magneticStyle: composition.magneticStyle, natureOptions: composition.natureOptions ?? NatureOptions(), starfieldStyle: composition.starfieldStyle ?? .starfield)
     }
 
     var body: some View {
@@ -106,8 +106,7 @@ struct GradientPreview: View {
                 let result = try GradientRenderer.image(for: request.gradient,
                                            width: request.sampleSize.width, height: request.sampleSize.height,
                                            framing: request.framing, adjustments: request.adjustments,
-                                           viewport: request.viewport, generatorID: request.generatorID, warp: request.warp,
-                                           extraWarps: request.extraWarps, waveStyle: request.waveStyle, contourStyle: request.contourStyle, brushStrokes: request.brushStrokes, objects: request.objects, prismStyle: request.prismStyle, magneticStyle: request.magneticStyle)
+                                           viewport: request.viewport, generatorID: request.generatorID, waveStyle: request.waveStyle, contourStyle: request.contourStyle, brushStrokes: request.brushStrokes, objects: request.objects, prismStyle: request.prismStyle, magneticStyle: request.magneticStyle, natureOptions: request.natureOptions, starfieldStyle: request.starfieldStyle)
                 if thumbnail { await limiter.release() }
                 return result
             } catch {
@@ -133,10 +132,9 @@ struct GradientPreview: View {
                     return try GradientRenderer.image(for: request.gradient,
                         width: request.viewport.width, height: request.viewport.height,
                         framing: request.framing, adjustments: request.adjustments, viewport: request.viewport,
-                        generatorID: request.generatorID, warp: request.warp, extraWarps: request.extraWarps,
-                        waveStyle: request.waveStyle, contourStyle: request.contourStyle,
+                        generatorID: request.generatorID, waveStyle: request.waveStyle, contourStyle: request.contourStyle,
                         brushStrokes: request.brushStrokes, objects: request.objects,
-                        prismStyle: request.prismStyle, magneticStyle: request.magneticStyle, backend: .gpu)
+                        prismStyle: request.prismStyle, magneticStyle: request.magneticStyle, natureOptions: request.natureOptions, starfieldStyle: request.starfieldStyle, backend: .gpu)
                 }
                 let refined: CGImage? = try await withTaskCancellationHandler {
                     try await full.value

@@ -10,8 +10,6 @@ struct EditorCanvas: View {
     @Environment(\.undoManager) private var undo
 
     @State private var showsHandles = false
-    @State private var showsWarp = false
-    @State private var selectedBend = 0
     @State private var showsBrush = false
     @State private var showsArtworkEdit = false
     @State private var selectedStroke: UUID?
@@ -19,6 +17,8 @@ struct EditorCanvas: View {
     @State private var inspectorTab = InspectorTab.appearance
     @State private var selectedObject: UUID?
     @State private var previewPalette: [GradientStop]?
+    @State private var canvasZoom = 1.0
+    @State private var zoomStart: Double?
 
     private var displayedComposition: WallpaperComposition {
         var composition = editor.composition
@@ -28,7 +28,8 @@ struct EditorCanvas: View {
 
     private var showsAppearancePicker: Bool {
         [GradientGenerator.id, WallpaperGeneration.prismsID, WallpaperGeneration.wavesID,
-         WallpaperGeneration.causticsID, WallpaperGeneration.contoursID, WallpaperGeneration.magneticFieldsID, WallpaperGeneration.layeredPaperID]
+         WallpaperGeneration.causticsID, WallpaperGeneration.contoursID, WallpaperGeneration.magneticFieldsID, WallpaperGeneration.layeredPaperID,
+         WallpaperGeneration.natureID, WallpaperGeneration.starfieldID, WallpaperGeneration.earthID]
             .contains(editor.composition.generatorID)
     }
 
@@ -45,8 +46,28 @@ struct EditorCanvas: View {
                                     done: { previewDevice = nil })
                         .frame(width: max(1, proxy.size.width - 24), height: max(1, proxy.size.height - 24))
                 } else {
-                    let height = max(1, min((proxy.size.width - 48) / WallpaperCanvas.aspect, proxy.size.height - 86))
-                    board(CGSize(width: height * WallpaperCanvas.aspect, height: height))
+                    let height = max(1, min((proxy.size.width - 48) / WallpaperCanvas.aspect, proxy.size.height - 86)) * canvasZoom
+                    ScrollView([.horizontal, .vertical]) {
+                        board(CGSize(width: height * WallpaperCanvas.aspect, height: height))
+                            .padding(20)
+                            .frame(minWidth: max(1, proxy.size.width), minHeight: max(1, proxy.size.height - 52))
+                    }
+                    .frame(height: max(1, proxy.size.height - 52))
+                    .simultaneousGesture(MagnificationGesture()
+                        .onChanged { scale in
+                            if zoomStart == nil { zoomStart = canvasZoom }
+                            canvasZoom = min(4, max(1, (zoomStart ?? 1) * scale))
+                        }
+                        .onEnded { _ in zoomStart = nil })
+                    HStack {
+                        Button("Zoom Out", systemImage: "minus.magnifyingglass") { canvasZoom = max(1, canvasZoom - 0.25) }
+                            .labelStyle(.iconOnly).disabled(canvasZoom <= 1)
+                        Slider(value: $canvasZoom, in: 1...4, step: 0.25).frame(width: 140).accessibilityLabel("Canvas zoom")
+                        Button("Zoom In", systemImage: "plus.magnifyingglass") { canvasZoom = min(4, canvasZoom + 0.25) }
+                            .labelStyle(.iconOnly).disabled(canvasZoom >= 4)
+                        Button("\(Int(canvasZoom * 100))%") { canvasZoom = 1 }.help("Fit canvas")
+                    }
+                    .controlSize(.small)
                 }
             }
             .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
@@ -64,19 +85,16 @@ struct EditorCanvas: View {
         return ZStack {
             GradientPreview(composition: displayedComposition, isEditing: editor.isEditing || previewPalette != nil)
                 .contentShape(Rectangle())
-                .onTapGesture { if editor.composition.generatorID == GradientGenerator.id && !showsWarp && !showsBrush && !showsArtworkEdit { showsHandles.toggle() } }
+                .onTapGesture { if editor.composition.generatorID == GradientGenerator.id && !showsBrush && !showsArtworkEdit { showsHandles.toggle() } }
                 .help(editor.composition.generatorID == GradientGenerator.id ?
                       (showsHandles ? "Click to hide shape handles" : "Click to edit the gradient") : "Wallpaper preview")
             if showsHandles && editor.composition.generatorID == GradientGenerator.id {
                 GeometryHandles(editor: editor, size: size)
             }
-            if showsWarp {
-                WarpHandles(editor: editor, size: size, selectedBend: $selectedBend)
-            }
             if showsArtworkEdit {
                 ArtworkHandles(editor: editor, size: size)
             }
-            if inspectorTab == .edit, let selectedObject, !showsBrush, !showsWarp, !showsArtworkEdit,
+            if inspectorTab == .edit, let selectedObject, !showsBrush, !showsArtworkEdit,
                editor.composition.objects?.contains(where: { $0.id == selectedObject }) == true {
                 ObjectHandles(editor: editor, size: size, id: selectedObject)
             }
@@ -115,7 +133,6 @@ struct EditorCanvas: View {
                     if editor.composition.generatorID == GradientGenerator.id {
                         Button(showsHandles ? "Done Editing Shape" : "Edit Gradient Shape") {
                             previewDevice = nil
-                            showsWarp = false
                             showsBrush = false
                             showsArtworkEdit = false
                             showsHandles.toggle()
@@ -126,7 +143,6 @@ struct EditorCanvas: View {
                     Button(showsArtworkEdit ? "Done Editing Artwork" : "Move, Rotate & Scale") {
                         previewDevice = nil
                         showsHandles = false
-                        showsWarp = false
                         showsBrush = false
                         showsArtworkEdit.toggle()
                     }
@@ -141,7 +157,6 @@ struct EditorCanvas: View {
                     Button(showsBrush ? "Done Painting" : "Paint Bends") {
                         previewDevice = nil
                         showsHandles = false
-                        showsWarp = false
                         showsArtworkEdit = false
                         showsBrush.toggle()
                     }
@@ -181,21 +196,6 @@ struct EditorCanvas: View {
                          "The brush supports up to 24 strokes. Delete a stroke to paint another." :
                          "Drag across the artwork to paint a bend. Select a stroke to change it later.")
                         .font(.caption).foregroundStyle(.secondary)
-                    if editor.composition.warp != ArtworkWarp() || !editor.composition.extraWarps.isEmpty {
-                        DisclosureGroup("Earlier Bends") {
-                            Button(showsWarp ? "Done Editing Bends" : "Edit Earlier Bends") {
-                                previewDevice = nil
-                                showsBrush = false
-                                showsHandles = false
-                                showsArtworkEdit = false
-                                showsWarp.toggle()
-                            }
-                            Button("Remove Earlier Bends") {
-                                editor.change("Remove Earlier Bends", undo: undo) { $0.warp = ArtworkWarp(); $0.extraWarps = [] }
-                                showsWarp = false
-                            }
-                        }
-                    }
                 }
                 .padding(16)
                     } else {
@@ -205,6 +205,83 @@ struct EditorCanvas: View {
                         Picker("Shape", selection: shapeSelection) {
                             ForEach(GradientShapeSelection.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                         }
+                    } else if editor.composition.generatorID == WallpaperGeneration.starfieldID {
+                        Picker("Style", selection: Binding(
+                            get: { editor.composition.starfieldStyle ?? .starfield },
+                            set: { style in editor.change("Change Starfield Style", undo: undo) { $0.starfieldStyle = style } }
+                        )) {
+                            ForEach(StarfieldStyle.allCases, id: \.self) { style in Text(style.title).tag(style) }
+                        }
+                    } else if editor.composition.generatorID == WallpaperGeneration.earthID {
+                        Toggle("Moon", isOn: Binding(
+                            get: { (editor.composition.objects ?? []).contains { $0.kind == .planet && $0.planetModel == .moon } },
+                            set: { enabled in
+                                editor.change("Toggle Moon", undo: undo) { composition in
+                                    if enabled {
+                                        let earth = composition.objects?.first { $0.kind == .earth }
+                                        let radius = (earth?.radius ?? 0.32) * 0.273
+                                        var moon = WallpaperObject(kind: .planet, center: GradientPoint(x: 0.78, y: 0.30), radius: max(0.02, radius))
+                                        moon.planetModel = .moon
+                                        composition.objects = (composition.objects ?? WallpaperObject.generated(for: WallpaperGeneration.earthID, seed: composition.gradient.seed, symmetry: composition.adjustments.symmetry) ?? []) + [moon]
+                                    } else {
+                                        composition.objects?.removeAll { $0.kind == .planet && $0.planetModel == .moon }
+                                    }
+                                }
+                            }
+                        ))
+                    } else if editor.composition.generatorID == WallpaperGeneration.natureID {
+                        Picker("Scenery", selection: Binding(
+                            get: {
+                                let options = editor.composition.natureOptions ?? NatureOptions()
+                                return options.randomScene ? "random" : options.scene.rawValue
+                            },
+                            set: { value in
+                                editor.change("Change Scenery", undo: undo) { composition in
+                                    let previous = composition.natureOptions
+                                    if value == "random" {
+                                        composition.natureOptions = NatureOptions.randomized(seed: composition.gradient.seed)
+                                    } else if let scene = NatureScene(rawValue: value) {
+                                        composition.natureOptions = NatureOptions.preset(scene)
+                                    }
+                                    composition.natureOptions?.timeOfDay = previous?.timeOfDay
+                                    composition.natureOptions?.style = previous?.style
+                                }
+                            }
+                        )) {
+                            Text("Random").tag("random")
+                            ForEach(NatureScene.allCases, id: \.self) { scene in
+                                Text(scene.title).tag(scene.rawValue)
+                            }
+                        }
+                        let scene = (editor.composition.natureOptions ?? NatureOptions()).scene
+                        if (editor.composition.natureOptions ?? NatureOptions()).randomScene {
+                            Text("Current scene: \(scene.title). New Wallpaper and New Variation choose a scene.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Picker("Style", selection: Binding(
+                            get: { (editor.composition.natureOptions ?? NatureOptions()).resolvedStyle },
+                            set: { style in editor.change("Change Style", undo: undo) {
+                                var options = $0.natureOptions ?? NatureOptions()
+                                options.style = style
+                                $0.natureOptions = options
+                            } }
+                        )) {
+                            ForEach(NatureStyle.allCases, id: \.self) { style in Text(style.title).tag(style) }
+                        }
+                        Picker("Time of Day", selection: Binding(
+                            get: { (editor.composition.natureOptions ?? NatureOptions()).resolvedTimeOfDay },
+                            set: { time in editor.change("Change Time of Day", undo: undo) {
+                                var options = $0.natureOptions ?? NatureOptions()
+                                options.timeOfDay = time
+                                $0.natureOptions = options
+                            } }
+                        )) {
+                            ForEach(NatureTimeOfDay.allCases, id: \.self) { time in Text(time.title).tag(time) }
+                        }
+                        Toggle((editor.composition.natureOptions ?? NatureOptions()).resolvedTimeOfDay == .night ? "Moon" : "Sun", isOn: natureOption(\.showSun))
+                        Toggle("Clouds", isOn: natureOption(\.showClouds))
+                        if scene != .desert { Toggle("Trees", isOn: natureOption(\.showTrees)) }
+                        if scene != .desert { Toggle(scene == .waterfall ? "Waterfall" : "Water", isOn: natureOption(\.showWater)) }
                     } else if editor.composition.generatorID == WallpaperGeneration.prismsID {
                         Picker("Prism Style", selection: Binding(
                             get: { editor.composition.prismStyle },
@@ -276,7 +353,11 @@ struct EditorCanvas: View {
                 if editor.composition.objects != nil {
                     Button(action: addObject) { Image(systemName: "plus") }
                         .buttonStyle(.borderless)
-                        .disabled((editor.composition.objects?.count ?? 0) >= 24)
+                        .disabled((editor.composition.objects?.count ?? 0) >= 24 ||
+                                  (editor.composition.generatorID == WallpaperGeneration.earthID &&
+                                   (editor.composition.objects ?? []).contains { $0.kind == .earth }) ||
+                                  (editor.composition.generatorID == WallpaperGeneration.planetsID &&
+                                   Set((editor.composition.objects ?? []).filter { $0.kind == .planet }.map(\.planetModel)).count >= PlanetModel.allCases.count))
                         .help("Add an object")
                         .accessibilityLabel("Add object")
                 }
@@ -299,12 +380,11 @@ struct EditorCanvas: View {
                         Button {
                             previewDevice = nil
                             showsBrush = false
-                            showsWarp = false
                             showsHandles = false
                             showsArtworkEdit = false
                             selectedObject = object.id
                         } label: {
-                            Label("\(object.planetModel?.title ?? object.kind.title) \(index + 1)", systemImage: object.kind == .glassArc ? "circle" : (object.kind == .paperLayer ? "square.stack" : (object.kind == .aurora ? "sparkles" : (object.kind == .magneticPole ? "magnet" : "globe"))))
+                            Label("\(object.kind == .planet ? object.planetModel.title : object.kind.title) \(index + 1)", systemImage: object.kind == .paperLayer ? "square.stack" : (object.kind == .aurora ? "sparkles" : (object.kind == .magneticPole ? "magnet" : "globe")))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 5)
                                 .contentShape(Rectangle())
@@ -323,24 +403,25 @@ struct EditorCanvas: View {
                         Picker("Planet", selection: Binding<PlanetModel>(
                             get: {
                                 guard let planet = editor.composition.objects?.first(where: { $0.id == id }) else { return .jupiter }
-                                return planet.planetModel ?? (planet.variant == 0 ? .jupiter : .mars)
+                                return planet.planetModel
                             },
                             set: { model in
+                                guard !(editor.composition.objects ?? []).contains(where: { $0.id != id && $0.kind == .planet && $0.planetModel == model }) else { return }
                                 editor.change("Change Planet", undo: undo) {
                                     if let index = $0.objects?.firstIndex(where: { $0.id == id }) { $0.objects?[index].planetModel = model }
                                 }
                             }
                         )) {
-                            ForEach(PlanetModel.allCases, id: \.self) { Text($0.title).tag($0) }
+                            ForEach(PlanetModel.allCases, id: \.self) { model in
+                                Text(model.title).tag(model).disabled(objects.contains { $0.id != id && $0.kind == .planet && $0.planetModel == model })
+                            }
                         }
                     }
                     HStack {
                         Text("Surface Rotation")
                         Slider(value: Binding(
                             get: {
-                                let previous = Double(editor.composition.gradient.seed % 10_000) / 10_000 * 360
-                                let wrapped = previous > 180 ? previous - 360 : previous
-                                return editor.composition.objects?.first(where: { $0.id == id })?.surfaceRotation ?? wrapped
+                                return editor.composition.objects?.first(where: { $0.id == id })?.surfaceRotation ?? 0
                             },
                             set: { rotation in
                                 editor.change("Rotate Planet Surface", undo: undo) {
@@ -396,7 +477,6 @@ struct EditorCanvas: View {
         guard let objects = editor.composition.objects, objects.count < 24 else { return }
         let kind: WallpaperObjectKind
         switch editor.composition.generatorID {
-        case WallpaperGeneration.glassArcsID: kind = .glassArc
         case WallpaperGeneration.auroraID: kind = .aurora
         case WallpaperGeneration.magneticFieldsID: kind = .magneticPole
         case WallpaperGeneration.layeredPaperID: kind = .paperLayer
@@ -406,14 +486,20 @@ struct EditorCanvas: View {
         let offset = Double(objects.count - 2)
         let center = kind == .magneticPole ? GradientPoint(x: 0.5 + 0.22 * cos(offset * 2.4), y: 0.5 + 0.22 * sin(offset * 2.4)) : GradientPoint(x: 0.5, y: 0.5)
         var object = WallpaperObject(kind: kind, center: center,
-                                     radius: kind == .glassArc ? 0.28 : (kind == .paperLayer ? 0.32 : (kind == .aurora ? 0.35 : (kind == .magneticPole ? 0.1 : 0.15))),
+                                     radius: kind == .paperLayer ? 0.32 : (kind == .aurora ? 0.35 : (kind == .magneticPole ? 0.1 : 0.15)),
                                      variant: kind == .planet ? 1 : (kind == .paperLayer ? objects.count % 24 : (kind == .magneticPole ? objects.count % 2 : 0)))
-        if kind == .planet { object.planetModel = .jupiter; object.surfaceRotation = 0 }
-        if kind == .earth { object.surfaceRotation = 0 }
+        if kind == .planet {
+            guard let model = PlanetModel.allCases.first(where: { candidate in !objects.contains { $0.kind == .planet && $0.planetModel == candidate } }) else { return }
+            object.planetModel = model
+            object.surfaceRotation = 0
+        }
+        if kind == .earth {
+            guard !objects.contains(where: { $0.kind == .earth || ($0.kind == .planet && $0.planetModel == .earth) }) else { return }
+            object.surfaceRotation = 0
+        }
         editor.change("Add Object", undo: undo) { $0.objects?.append(object) }
         selectedObject = object.id
         showsBrush = false
-        showsWarp = false
         showsHandles = false
         showsArtworkEdit = false
         previewDevice = nil
@@ -463,13 +549,24 @@ struct EditorCanvas: View {
         }
     }
 
+    private func natureOption(_ keyPath: WritableKeyPath<NatureOptions, Bool>) -> Binding<Bool> {
+        Binding {
+            (editor.composition.natureOptions ?? NatureOptions())[keyPath: keyPath]
+        } set: { value in
+            editor.change("Change Scenery Feature", undo: undo) {
+                var options = $0.natureOptions ?? NatureOptions()
+                options[keyPath: keyPath] = value
+                $0.natureOptions = options
+            }
+        }
+    }
+
     private var shapeSelection: Binding<GradientShapeSelection> {
         Binding {
             editor.composition.shapeSelection
         } set: { selection in
             editor.change("Change Gradient Shape", undo: undo) { $0.selectShape(selection) }
             showsHandles = selection != .random
-            showsWarp = false
             showsBrush = false
             showsArtworkEdit = false
         }
@@ -486,9 +583,8 @@ private struct ObjectHandles: View {
         if let object = editor.composition.objects?.first(where: { $0.id == id }), object.isVisible {
             let mapping = editor.composition.framing.mapping(aspect: size.width / size.height)
             let angle = object.rotation * .pi / 180
-            let xFactor = object.kind == .glassArc ? 1 / (0.9 + Double(object.variant % 3) * 0.17) :
-                (object.kind == .planet && object.planetModel == .saturn ? 1.8 : 1)
-            let yFactor = object.kind == .glassArc ? 1 / (1.0 + Double(object.variant % 4) * 0.13) : 1.0
+            let xFactor = object.kind == .planet && object.planetModel == .saturn ? 1.8 : 1.0
+            let yFactor = 1.0
             let halfWidth = object.radius * xFactor
             let halfHeight = object.radius * yFactor
             let corners = [(-halfWidth, -halfHeight), (halfWidth, -halfHeight),
@@ -643,46 +739,6 @@ private struct ArtworkHandles: View {
             CanvasHandle("Rotate Artwork", symbol: "rotate.right", point: rotation, editor: editor) { location in
                 let angle = atan2(location.x - center.x, center.y - location.y) * 180 / .pi
                 editor.change("Rotate Artwork", undo: undo) { $0.framing.rotation = angle }
-            }
-        }
-    }
-}
-
-private struct WarpHandles: View {
-    @ObservedObject var editor: WallpaperEditor
-    @Environment(\.undoManager) private var undo
-    let size: CGSize
-    @Binding var selectedBend: Int
-
-    var body: some View {
-        let bends = editor.composition.bends
-        let index = min(selectedBend, bends.count - 1)
-        let warp = bends[index]
-        let center = CGPoint(x: warp.center.x * size.width, y: warp.center.y * size.height)
-        let pull = CGPoint(x: min(max(12, center.x + 42 + warp.dx * size.width), max(12, size.width - 12)),
-                           y: min(max(12, center.y + warp.dy * size.height), max(12, size.height - 12)))
-        ZStack {
-            CanvasGuide { $0.addLines([center, pull]) }
-            ForEach(Array(bends.enumerated()), id: \.offset) { number, bend in
-                let point = CGPoint(x: bend.center.x * size.width, y: bend.center.y * size.height)
-                CanvasHandle("Bend \(number + 1) Center", symbol: number == index ? "plus" : "circle.fill", point: point,
-                             editor: editor, onSelect: { selectedBend = number }) { location in
-                    selectedBend = number
-                    editor.change("Move Bend Center", undo: undo) {
-                        var updated = $0.bends[number]
-                        updated.center = GradientPoint(x: (0.05...0.95).clamping(location.x / size.width),
-                                                       y: (0.05...0.95).clamping(location.y / size.height))
-                        $0.setBend(updated, at: number)
-                    }
-                }
-            }
-            CanvasHandle("Bend Pull", symbol: "arrow.up.left.and.arrow.down.right", point: pull, editor: editor) { location in
-                editor.change("Pull Artwork", undo: undo) {
-                    var updated = $0.bends[index]
-                    updated.dx = (-0.5...0.5).clamping((location.x - center.x - 42) / size.width)
-                    updated.dy = (-0.5...0.5).clamping((location.y - center.y) / size.height)
-                    $0.setBend(updated, at: index)
-                }
             }
         }
     }

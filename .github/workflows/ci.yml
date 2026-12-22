@@ -11,17 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  history:
-    runs-on: xcode-27
-    timeout-minutes: 15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - run: bash scripts/test-history.sh
-
   rendering:
     runs-on: xcode-27
     timeout-minutes: 20
@@ -72,7 +61,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [history, rendering, build]
+    needs: [rendering, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write

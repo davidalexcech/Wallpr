@@ -115,8 +115,6 @@ struct GradientPoint: Codable, Equatable, Sendable {
 
 enum GradientGeometry: Codable, Equatable, Sendable {
     static let radiusRange = 0.01...3.0
-    // Older saved artwork may use a full turn. Rendering still leaves room to blend back.
-    static let sweepRange = (1.0 / 360)...1.0
     // Both sides of the turn need room to cover the full palette smoothly.
     static let editableSweepRange = 0.23...0.77
 
@@ -139,7 +137,7 @@ enum GradientGeometry: Codable, Equatable, Sendable {
         case let .radial(center, radius):
             center.isValid && Self.radiusRange.contains(radius)
         case let .angular(center, angle, sweep):
-            center.isValid && (0...1).contains(angle) && Self.sweepRange.contains(sweep)
+            center.isValid && (0...1).contains(angle) && Self.editableSweepRange.contains(sweep)
         }
     }
 }

@@ -62,10 +62,6 @@ enum ContoursPattern {
             let count = wallpaper.stops.count
             let band = contourBandIndex(level: levels, count: count)
             value = wallpaper.stops[band].position
-        case .legacyLayered:
-            let count = wallpaper.stops.count
-            let band = min(count - 1, Int(elevation * Double(count)))
-            value = wallpaper.stops[band].position
         }
         shadow = line * (indexLine ? 0.48 : 0.28)
         return PatternSample(value: value, highlight: highlight, shadow: shadow, spaceLight: spaceLight)

@@ -7,7 +7,6 @@
 ## Verification
 
 - [ ] `bash scripts/test-gradient.sh` for rendering, editing, library, or export changes
-- [ ] `bash scripts/test-history.sh` for legacy history decoding changes
 - [ ] `bash scripts/build-dev.sh` for app changes
 - [ ] Relevant manual checks, including keyboard access and light and dark appearances for UI changes
 

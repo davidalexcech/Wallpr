@@ -1,6 +1,13 @@
 # Changelog
 
-## [2.2](docs/releases/v2.2.md) — Draft
+## [2.3](docs/releases/v2.3.md) — Released
+
+- Generate Natural Scenery with seven procedural landscapes, including Yosemite River, Big Sur Sea Arches and Golden Foothills. Choose Oil Painting, Photorealistic or Simple, a time of day, and scene features. These are fictional illustrations; Photorealistic is a style name, not a guarantee of photographic realism.
+- Explore Starfield and Nebula styles, a selectable Moon, revised star rendering and planetary lighting, and more plausible initial relative sizes for generated planets. Earth from Orbit can include the Moon.
+- Zoom and scroll the editing canvas, restore a validated library backup after confirmation, and use larger clickable generator-category headings.
+- Linear gradients now extend across the reference canvas, which can change the appearance of existing linear designs. Orb and Glass Arcs have been removed.
+
+## [2.2](docs/releases/v2.2.md) — Released
 
 - Add Orb, a searchable generator gallery, expanded palette collections and grain range, and icon-only sidebar tabs.
 - Use creation Complexity to determine the initial number of planets while retaining saved layouts and later edits.

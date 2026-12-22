@@ -13,6 +13,8 @@ struct ContentView: View {
     @State private var isSaving = false
     @State private var savedName = ""
     @State private var saveError: String?
+    @State private var outdatedStores: [String] = []
+    @State private var showsDataReset = false
     @State private var sidebarTab = SidebarTab.generators
     @State private var generatorSearch = ""
     @State private var collapsedSearchCategories: Set<WallpaperGeneratorCategory> = []
@@ -101,9 +103,30 @@ struct ContentView: View {
             }
         }
         .task {
-            await editor.restoreDraft()
+            do {
+                outdatedStores = try await WallpaperLibrary.shared.outdatedStores()
+                if outdatedStores.isEmpty { await editor.restoreDraft() }
+                else { showsDataReset = true }
+            } catch {
+                await editor.restoreDraft()
+            }
             guard !Task.isCancelled else { return }
             expandSelectedGeneratorCategory()
+        }
+        .alert("Wallpr Data Needs Attention", isPresented: $showsDataReset) {
+            Button("Not Now", role: .cancel) {}
+            Button("Create New Data") {
+                Task {
+                    do {
+                        try await WallpaperLibrary.shared.resetOutdatedStores(outdatedStores)
+                        NotificationCenter.default.post(name: .wallpaperLibraryChanged, object: nil)
+                        NotificationCenter.default.post(name: .wallpaperHistoryChanged, object: nil)
+                        await editor.restoreDraft()
+                    } catch { drafts.errorMessage = error.localizedDescription }
+                }
+            }
+        } message: {
+            Text("Some Wallpr data can’t be opened, for example because it uses a removed generator or an older format. Create new data for the affected files? Existing files will be kept as backups in Wallpr’s Application Support folder.")
         }
         .onChange(of: editor.composition.generatorID) { _, _ in expandSelectedGeneratorCategory() }
         .onChange(of: generatorSearch) { _, _ in collapsedSearchCategories.removeAll() }
@@ -185,29 +208,35 @@ struct ContentView: View {
                 ForEach(WallpaperGeneratorCategory.allCases) { category in
                     let items = matching.filter { $0.category == category }
                     if !items.isEmpty {
-                    DisclosureGroup(isExpanded: Binding(
-                        get: { query.isEmpty ? expandedGeneratorCategories.contains(category) : !collapsedSearchCategories.contains(category) },
-                        set: { expanded in
+                    let expanded = query.isEmpty ? expandedGeneratorCategories.contains(category) : !collapsedSearchCategories.contains(category)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
                             if query.isEmpty {
-                                if expanded { expandedGeneratorCategories.insert(category) }
-                                else { expandedGeneratorCategories.remove(category) }
+                                if expanded { expandedGeneratorCategories.remove(category) }
+                                else { expandedGeneratorCategories.insert(category) }
                             } else {
-                                if expanded { collapsedSearchCategories.remove(category) }
-                                else { collapsedSearchCategories.insert(category) }
+                                if expanded { collapsedSearchCategories.insert(category) }
+                                else { collapsedSearchCategories.remove(category) }
                             }
+                        } label: {
+                            HStack {
+                                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                Text(category.rawValue).font(.subheadline.weight(.semibold))
+                                Spacer(minLength: 4)
+                                Text("\(items.count)").font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                    )) {
+                        .buttonStyle(.plain)
+                        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                        if expanded {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 10) {
                             ForEach(items, id: \.id) { generator in generatorCard(generator) }
                         }
                         .padding(.top, 8)
-                    } label: {
-                        HStack {
-                            Text(category.rawValue).font(.subheadline.weight(.semibold))
-                            Spacer(minLength: 4)
-                            Text("\(items.count)").font(.caption).foregroundStyle(.secondary)
                         }
-                        .contentShape(Rectangle())
                     }
                     }
                 }

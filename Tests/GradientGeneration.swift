@@ -39,7 +39,7 @@ enum GradientGeneration {
         try check(counts == [2, 3, 4, 5, 6, 7], "Random stop counts")
         try check(shapes == Set(GradientShape.allCases), "Random shape coverage")
 
-        try checkOrbAndGrain()
+        try checkGrain()
         try checkPaletteFilters()
         try checkSquareCanvasAndGradients()
         try checkWaveStyles()
@@ -57,6 +57,25 @@ enum GradientGeneration {
         try checkSymmetry()
         try checkMagneticFieldSeam()
         try checkStarCatalogue()
+        for seed in UInt64(0)..<100 {
+            let bodies = WallpaperObject.generated(for: WallpaperGeneration.planetsID, seed: seed, symmetry: 20, creationComplexity: 100) ?? []
+            for a in bodies {
+                for b in bodies where a.planetModel.relativeDiameter < b.planetModel.relativeDiameter {
+                    try check(a.radius <= b.radius, "Generated bodies preserve diameter ordering")
+                }
+            }
+        }
+        for seed in UInt64(0)..<20 {
+            for cell in -20...20 {
+                for i in 0...20 {
+                    let y = Double(i) / 20 / 110
+                    let x = Double(cell) / 110
+                    let left = SpacePattern.starLight(x: x - 0.00000001, y: y, seed: seed, complexity: 1)
+                    let right = SpacePattern.starLight(x: x + 0.00000001, y: y, seed: seed, complexity: 1)
+                    try check(abs(left - right) < 0.001, "Stars remain continuous at cell boundaries")
+                }
+            }
+        }
         try checkGrainAfterBlur()
         try checkExtendedArtwork()
         try checkGlassAndPatternVariation()
@@ -66,45 +85,18 @@ enum GradientGeneration {
         try await WallpaperExportChecks.run()
     }
 
-    private static func checkOrbAndGrain() throws {
-        let wallpaper = GradientGenerator.generate(seed: 71, selection: .linear)
-        let look = WallpaperAdjustments(complexity: 30, tone: .default)
-        func orb(_ wallpaper: GradientWallpaper, _ look: WallpaperAdjustments) throws -> Data {
-            try pixels(in: GradientRenderer.image(for: wallpaper, width: 200, height: 200,
-                adjustments: look, generatorID: WallpaperGeneration.orbID, backend: .cpu))
-        }
-        let first = try orb(wallpaper, look)
-        try check(first == orb(wallpaper, look), "Orb is deterministic for the same design")
-        let middle = (100 * 200 + 100) * 4
-        let corner = (10 * 200 + 10) * 4
-        try check(Int(first[middle + 1]) > Int(first[corner + 1]) + 60 &&
-                  Int(first[middle + 2]) > Int(first[corner + 2]) + 60,
-                  "Orb has a luminous colored center against a dark background")
-        var detailed = look
-        detailed.complexity = 95
-        try check(first != orb(wallpaper, detailed), "Orb detail changes the glass layers")
-        let other = GradientGenerator.generate(seed: 1701, selection: .linear)
-        try check(first != orb(other, look), "Orb varies with the seed")
-
+    private static func checkGrain() throws {
         let gray = GradientColor(hex: 0x808080)
         let flat = GradientWallpaper(seed: 23, stops: [
             GradientStop(id: 0, color: gray, position: 0), GradientStop(id: 1, color: gray, position: 1),
         ], geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
-        var legacy = WallpaperAdjustments(grain: 100, tone: .default)
-        var expanded = legacy
-        expanded.grainUsesExpandedRange = true
-        func grainPixels(_ look: WallpaperAdjustments) throws -> Data {
-            try pixels(in: GradientRenderer.image(for: flat, width: 100, height: 100, adjustments: look, backend: .cpu))
-        }
-        let oldPixels = try grainPixels(legacy), newPixels = try grainPixels(expanded)
+        let quiet = try pixels(in: GradientRenderer.image(for: flat, width: 100, height: 100, adjustments: WallpaperAdjustments(grain: 0), backend: .cpu))
+        let noisy = try pixels(in: GradientRenderer.image(for: flat, width: 100, height: 100, adjustments: WallpaperAdjustments(grain: 100), backend: .cpu))
         func spread(_ data: Data) -> Int {
             let values = stride(from: 0, to: data.count, by: 4).map { Int(data[$0]) }
             return values.max()! - values.min()!
         }
-        try check(spread(newPixels) > spread(oldPixels) * 4, "Expanded grain is substantially stronger at 100")
-        legacy.grain = 0
-        expanded.grain = 0
-        try check(try grainPixels(legacy) == grainPixels(expanded), "Grain at zero remains unchanged")
+        try check(spread(noisy) > spread(quiet) + 100, "Grain spans a visible range")
     }
 
     private static func checkPaletteFilters() throws {
@@ -123,7 +115,6 @@ enum GradientGeneration {
                 }, "Generation draws only from the selected tone")
                 var composition = WallpaperComposition(gradient: generated)
                 composition.adjustments.tone = tone
-                composition.adjustments.toneIsPaletteFilter = true
                 let next = WallpaperGeneration.result(of: .newWallpaper, from: composition, seed: seed + 1000)!
                 let expected = GradientGenerator.generate(seed: seed + 1000, excluding: colors, tone: tone)
                 try check(next.gradient == expected, "New Wallpaper uses the selected collection")
@@ -186,15 +177,14 @@ enum GradientGeneration {
         let chosen = GradientPalette.filtered(tone: .oled).first!
         GradientPalette.apply(chosen.stops(), to: &manuallySelected)
         try check(manuallySelected.gradient.stops == chosen.stops() && manuallySelected.gradient.geometry == originalGeometry &&
-                  manuallySelected.adjustments.toneIsPaletteFilter && manuallySelected.adjustments.tone == .light,
+                  manuallySelected.adjustments.tone == .light,
                   "Manual selection applies exact editable colors without changing geometry or the generation filter")
         let black = GradientColor(hex: 0)
         try check(GradientGenerator.palettes(for: .oled).allSatisfy { $0.prefix(2) == [0, 0] },
                   "OLED ramps have a true-black region")
         let sample = GradientGenerator.generate(seed: 123, tone: .oled)
         try check(sample.stops.filter { $0.color == black }.count >= 2, "OLED generation preserves black stops")
-        var filterLook = WallpaperAdjustments(tone: .light)
-        filterLook.toneIsPaletteFilter = true
+        let filterLook = WallpaperAdjustments(tone: .light)
         var otherFilter = filterLook
         otherFilter.tone = .dark
         let first = try GradientRenderer.image(for: sample, width: 64, height: 64, adjustments: filterLook, backend: .cpu)
@@ -257,8 +247,8 @@ enum GradientGeneration {
         try check(zip(samples, samples.dropFirst()).allSatisfy { $1 >= $0 - 1 },
                   "Gradient detail remains monotonic without bands or reflected ends")
         try check(Set(samples).count > 150, "Gradient has a continuous range of tones")
-        try check(abs(samples[0] - samples[80]) <= 1 && abs(samples[440] - samples[511]) <= 1,
-                  "Linear gradient extends its endpoint colors")
+        try check(samples[80] > samples[0] && samples[511] > samples[440],
+                  "Linear gradient covers the full canvas even when handles are inset")
     }
 
     private static func checkWaveStyles() throws {
@@ -431,8 +421,7 @@ enum GradientGeneration {
                 let image = try GradientRenderer.image(for: wallpaper, width: 96, height: 96,
                     framing: ArtworkTransform(x: 0.1, y: -0.1, scale: 1.2, rotation: 17),
                     adjustments: WallpaperAdjustments(complexity: 40, symmetry: 20),
-                    viewport: WallpaperCanvas.size, generatorID: id,
-                    warp: ArtworkWarp(center: GradientPoint(x: 0.3, y: 0.6), dx: 0.1, dy: -0.1))
+                    viewport: WallpaperCanvas.size, generatorID: id)
                 results.append(try pixels(in: image))
             }
             try check(results[0] == results[1] && results[1] == results[2],
@@ -452,7 +441,7 @@ enum GradientGeneration {
             for y in stride(from: 0, to: image.height, by: 9) {
                 for x in stride(from: 0, to: image.width, by: 9) {
                     let offset = y * image.bytesPerRow + x * 4
-                    if (WallpaperGeneration.version9IDs.contains(id) && id != WallpaperGeneration.glassArcsID) || id == WallpaperGeneration.prismsID || id == WallpaperGeneration.orbID {
+                    if WallpaperGeneration.isSpace(id) || id == WallpaperGeneration.prismsID || id == WallpaperGeneration.natureID {
                         try check(data[offset + 3] == 255, "\(id) keeps distant space opaque")
                     } else {
                         try check(data[offset] > 15 && data[offset + 1] > 15 && data[offset + 2] > 15,
@@ -537,7 +526,7 @@ enum GradientGeneration {
                           "Full symmetry mirrors the artwork around the canvas center")
             }
         }
-        for id in [WallpaperGeneration.wavesID, WallpaperGeneration.contoursID] + WallpaperGeneration.version6IDs + WallpaperGeneration.version7IDs + WallpaperGeneration.version8IDs + WallpaperGeneration.version9IDs {
+        for id in WallpaperGeneration.definitions.map(\.id).filter({ $0 != GradientGenerator.id }) {
             let asymmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80, generatorID: id)
             let symmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80,
                                                        adjustments: WallpaperAdjustments(symmetry: 100), generatorID: id)
@@ -547,20 +536,14 @@ enum GradientGeneration {
 
     private static func checkLookAdjustments() throws {
         let color = GradientColor(red: 0.2, green: 0.5, blue: 0.8)
-        let neutral = GradientRenderer.adjusted(color, brightness: 0, saturation: 0)
+        let neutral = GradientRenderer.adjusted(color, saturation: 0)
         try check(abs(neutral.x - color.red) < 1e-12 && abs(neutral.y - color.green) < 1e-12 &&
                   abs(neutral.z - color.blue) < 1e-12, "Neutral Look preserves the original color")
-        let grey = GradientRenderer.adjusted(color, brightness: 0, saturation: -100)
+        let grey = GradientRenderer.adjusted(color, saturation: -100)
         try check(abs(grey.x - grey.y) < 1e-12 && abs(grey.y - grey.z) < 1e-12, "Minimum color produces grey")
-        let vivid = GradientRenderer.adjusted(color, brightness: 0, saturation: 100)
+        let vivid = GradientRenderer.adjusted(color, saturation: 100)
         try check(vivid.z > color.blue && vivid.x < color.red && (0...1).contains(vivid.x) &&
                   (0...1).contains(vivid.y) && (0...1).contains(vivid.z), "Maximum color increases saturation without clipping")
-        try check(GradientRenderer.adjusted(color, brightness: -100, saturation: 0) == SIMD3(repeating: 0) &&
-                  GradientRenderer.adjusted(color, brightness: 100, saturation: 0) == SIMD3(repeating: 1),
-                  "Brightness endpoints are black and white")
-        let brighter = GradientRenderer.adjusted(color, brightness: 50, saturation: 0)
-        try check(brighter.x > color.red && brighter.y > color.green && brighter.z > color.blue && brighter.z < 1,
-                  "Brightness lifts channels smoothly before the endpoint")
     }
 
     private static func checkRampContinuity() throws {

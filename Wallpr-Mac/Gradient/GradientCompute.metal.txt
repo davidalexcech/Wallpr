@@ -25,42 +25,12 @@ static float3 curtain(float x, float y, float phase, float detail, float symmetr
     return float3(envelope * rays, secondary, color);
 }
 
-static float3 toneColor(float3 color, uint mode) {
-    if (mode == 0) return color;
-    float hi = max(color.r, max(color.g, color.b)), lo = min(color.r, min(color.g, color.b));
-    float delta = hi - lo, lightness = (hi + lo) * 0.5f;
-    float saturation = delta < 0.000001f ? 0 : delta / max(0.000001f, 1 - abs(2 * lightness - 1));
-    float hue = 0;
-    if (delta > 0.000001f) {
-        if (hi == color.r) hue = (color.g - color.b) / delta;
-        else if (hi == color.g) hue = (color.b - color.r) / delta + 2;
-        else hue = (color.r - color.g) / delta + 4;
-        hue = fract(hue / 6 + 1);
-    }
-    float target = lightness;
-    if (mode == 1) { target = lightness - 0.1475f * lightness / (lightness + 0.18f); saturation = min(1.0f, saturation * 1.08f); hue += 0.008f * sin(hue * 2 * M_PI_F); }
-    else if (mode == 2) { target = lightness + 0.124f * (1 - lightness) / (1.18f - lightness); saturation *= 0.88f; hue -= 0.006f * sin(hue * 2 * M_PI_F); }
-    else { float average = (color.r + color.g + color.b) / 3; target = (0.06f + lightness * 0.78f) * (average <= 0.100001f ? 0.0f : clamp((average - 0.10f) / 0.14f, 0.0f, 1.0f)); saturation = min(1.0f, saturation * 1.10f); }
-    hue = fract(hue + 1);
-    float chroma = (1 - abs(2 * target - 1)) * saturation;
-    float h = hue * 6, x = chroma * (1 - abs(fmod(h, 2.0f) - 1));
-    float3 c;
-    if (h < 1) c = float3(chroma, x, 0);
-    else if (h < 2) c = float3(x, chroma, 0);
-    else if (h < 3) c = float3(0, chroma, x);
-    else if (h < 4) c = float3(0, x, chroma);
-    else if (h < 5) c = float3(x, 0, chroma);
-    else c = float3(chroma, 0, x);
-    return c + (target - chroma / 2);
-}
-
 // The parameter layout is shared with GradientGPU.swift. Positions and transforms
 // are normalized to the square artwork; output is an RGBA8 row tile.
 kernel void wallprRender(device uchar4 *output [[buffer(0)]],
                          constant float4 *ramp [[buffer(1)]],
                          constant float *p [[buffer(2)]],
                          constant uint *m [[buffer(3)]],
-                         constant float4 *bends [[buffer(4)]],
                          constant float *stops [[buffer(5)]],
                          constant float4 *objects [[buffer(6)]],
                          constant float4 *auroraRamp [[buffer(7)]],
@@ -90,12 +60,6 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
         point.x += ((0.12f + complexity * 0.12f) * sin(ay) + complexity * 0.035f * sin(ay * 2 + phase)) * (1 - 0.65f * symmetry);
         point.y += ((0.06f + complexity * 0.06f) * sin(ax) + complexity * 0.022f * sin(ax * 2 - phase)) * (1 - 0.65f * symmetry);
     }
-    for (uint i = 0; i < m[5]; ++i) {
-        float4 bend = bends[i];
-        float2 delta = center - bend.xy;
-        float influence = exp(-dot(delta, delta) / 0.045f);
-        point -= bend.zw * influence;
-    }
     if (m[15] != 0) {
         uint column = uint(clamp(int(center.x * 16), 0, 15));
         uint row = uint(clamp(int(center.y * 16), 0, 15));
@@ -119,7 +83,8 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
         float2 delta = point - float2(p[13], p[14]);
         if (shape == 0) {
             float2 axis = float2(p[15], p[16]);
-            value = dot(delta, axis) / max(dot(axis, axis), 1.0e-30f);
+            float minimum = min(0.0f, axis.x) + min(0.0f, axis.y);
+            value = (dot(point, axis) - minimum) / max(abs(axis.x) + abs(axis.y), 1.0e-30f);
         } else if (shape == 1) {
             value = length(delta) / p[17];
         } else {
@@ -228,8 +193,7 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
         float lineWidth = length(float2(dx, dy)) * frequency * 0.0013f;
         float line = clamp((lineWidth + 0.5f * footprint - distance) / footprint, 0.0f, 1.0f);
         if (m[13] == 0) value = elevation;
-        else if (m[13] == 1) { int count = int(m[6]); int band = int(floor(levels + 0.5f)); value = stops[(band % count + count) % count]; }
-        else { uint band = min(m[6] - 1, uint(elevation * float(m[6]))); value = stops[band]; }
+        else { int count = int(m[6]); int band = int(floor(levels + 0.5f)); value = stops[(band % count + count) % count]; }
         shadow = line * (int(floor(levels)) % 5 == 0 ? 0.48f : 0.28f);
     } else if (mode == 8) {
         value = stops[m[6] - 1];
@@ -301,25 +265,64 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
         starHash ^= starHash >> 31;
         float star = 0;
         if (float(starHash & 0xFFFFul) / 65535 < 0.06f + 0.25f * complexity) {
-            float fx = float((starHash >> 16) & 255ul) / 255, fy = float((starHash >> 24) & 255ul) / 255;
+            float fx = 0.15f + 0.70f * float((starHash >> 16) & 255ul) / 255, fy = 0.15f + 0.70f * float((starHash >> 24) & 255ul) / 255;
             float distance = length(float2(sx - floor(sx) - fx, sy - floor(sy) - fy));
             float brightness = 0.35f + 0.65f * float((starHash >> 32) & 255ul) / 255;
             star = brightness * max(0.0f, 1 - distance * 7);
         }
-        direct = float3(0.008f, 0.012f, 0.035f) + float3(0.30f, 0.28f, 0.48f) * milkyWay + star * 0.8f;
+        direct = float3(0.008f, 0.012f, 0.035f) + float3(0.30f, 0.28f, 0.48f) * (m[16] != 0 ? 0 : milkyWay) + star * 0.8f;
+        if (m[16] != 0) {
+            float spread = 1 - symmetry * 0.75f;
+            float cx = 0.18f * sin(phase) * spread, cy = 0.15f * cos(phase * 0.7f) * spread;
+            float2 d = q - float2(cx, cy);
+            float firstCloud = exp(-(d.x * d.x * 6 + d.y * d.y * 11));
+            float2 other = q + float2(cx + 0.27f, cy - 0.23f);
+            float secondCloud = exp(-(other.x * other.x * 14 + other.y * other.y * 16));
+            float envelope = min(1.0f, firstCloud + 0.65f * secondCloud);
+            float cloud = 0.5f + 0.5f * sin(q.x * 13 + sin(q.y * 17 + phase) * 2) * cos(q.y * 19 - q.x * 7);
+            float wisps = 0.5f + 0.5f * sin(q.x * 27 - q.y * 21 + sin(q.x * 9 + q.y * 12)) * cos(q.y * 35 + q.x * 11);
+            float dustLane = pow(0.5f + 0.5f * sin(q.x * 7 + sin(q.y * 10 + phase) * 2.4f) * cos(q.y * 9 - q.x * 5), 3.0f);
+            float tint = 0.5f + 0.5f * sin(q.x * 4 - q.y * 9 + phase);
+            float glow = envelope * (0.18f + 0.52f * cloud + 0.20f * wisps) * (1 - 0.72f * dustLane);
+            float3 warm = seed % 3 == 0 ? float3(0.48f, 0.08f, 0.26f) : seed % 3 == 1 ? float3(0.48f, 0.23f, 0.10f) : float3(0.39f, 0.14f, 0.28f);
+            float3 cool = seed % 3 == 0 ? float3(0.035f, 0.20f, 0.48f) : seed % 3 == 1 ? float3(0.05f, 0.24f, 0.27f) : float3(0.10f, 0.30f, 0.35f);
+            direct += (warm * tint + cool * (1 - tint)) * glow * (m[16] == 2 ? 1.4f : 0.35f);
+            float2 bright = q * 28;
+            long bx = long(floor(bright.x)), by = long(floor(bright.y));
+            ulong bh = as_type<ulong>(bx) * 0x9E3779B97F4A7C15ul ^ as_type<ulong>(by) * 0xBF58476D1CE4E5B9ul ^ (seed ^ 0xD357ul);
+            bh = (bh ^ (bh >> 30)) * 0xBF58476D1CE4E5B9ul;
+            bh = (bh ^ (bh >> 27)) * 0x94D049BB133111EBul;
+            bh ^= bh >> 31;
+            if (float(bh & 0xFFFFul) / 65535 < 0.025f) {
+                float2 delta = fract(bright) - (0.15f + 0.70f * float2(float((bh >> 16) & 255ul), float((bh >> 24) & 255ul)) / 255);
+                float d = length(delta);
+                float light = max(0.0f, 1 - d / 0.15f) * 1.19f;
+                float warm = float((bh >> 40) & 255ul) / 255;
+                direct += mix(float3(0.66f, 0.81f, 1.0f), float3(1.0f, 0.78f, 0.56f), warm) * light;
+            }
+            float2 fine = q * 260.7f;
+            long fxCell = long(floor(fine.x)), fyCell = long(floor(fine.y));
+            ulong h = as_type<ulong>(fxCell) * 0x9E3779B97F4A7C15ul ^ as_type<ulong>(fyCell) * 0xBF58476D1CE4E5B9ul ^ (seed ^ 0xA785ul);
+            h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ul;
+            h = (h ^ (h >> 27)) * 0x94D049BB133111EBul;
+            h ^= h >> 31;
+            if (float(h & 0xFFFFul) / 65535 < 0.10f + 0.35f * complexity) {
+                float2 location = 0.15f + 0.70f * float2(float((h >> 16) & 255ul), float((h >> 24) & 255ul)) / 255;
+                float distance = length(fract(fine) - location);
+                float size = float((h >> 40) & 255ul) / 255;
+                float brightness = 0.18f + 0.82f * pow(float((h >> 32) & 255ul) / 255, 2.0f);
+                float core = max(0.0f, 1 - distance * (12 - 5.34f * size));
+                float halo = max(0.0f, 1 - distance / 0.15f) * 0.16f * size * size;
+                float temperature = float((h >> 48) & 255ul) / 255;
+                float3 starTint = float3(1.0f, 0.55f, 0.28f) * (1 - temperature) + float3(0.48f, 0.68f, 1.0f) * temperature;
+                direct += starTint * brightness * (core + halo);
+            }
+        }
         for (uint i = 0; i < m[10]; ++i) {
             float4 object = objects[i * 2], rotation = objects[i * 2 + 1];
             float2 local = objectLocal(point, object, rotation) / object.z;
             float dx = local.x, dy = local.y, distanceSquared = dot(local, local);
             uint model = uint(rotation.z);
-            if (model == 5) {
-                float ringY = (dy + dx * 0.22f) / 0.28f;
-                float ringDistance = length(float2(dx, ringY));
-                if (ringDistance >= 1.13f && ringDistance <= 1.8f && (distanceSquared >= 1 || dy > 0)) {
-                    float bands = 0.55f + 0.2f * sin(ringDistance * 75);
-                    direct = direct * 0.35f + float3(0.68f, 0.59f, 0.45f) * bands;
-                }
-            }
             if (distanceSquared < 1) {
                 float z = sqrt(max(0.0f, 1 - distanceSquared));
                 float longitude = atan2(dx, max(0.00001f, z)) + rotation.w;
@@ -340,35 +343,36 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
                     case 6: pixel = uranus[offset]; break;
                     default: pixel = neptune[offset]; break;
                 }
-                float light = clamp(0.22f + 0.78f * (z * 0.86f - dx * 0.42f - dy * 0.22f), 0.07f, 1.0f);
+                float incidence = clamp(z * 0.86f - dx * 0.42f - dy * 0.22f, 0.0f, 1.0f);
+                float light = 0.11f + 0.89f * pow(incidence, 0.85f);
                 direct = float3(pixel.xyz) / 255 * light;
-                if (model == 2) direct += float3(0.05f, 0.22f, 0.42f) * pow(max(0.0f, 1 - z), 3.0f) * 0.20f;
-            } else if (model == 2) {
-                float haze = exp(-abs(sqrt(distanceSquared) - 1) * 40) * 0.10f;
-                direct += float3(0.12f, 0.40f, 0.85f) * haze;
+                float3 atmosphere = model == 2 ? float3(0.08f, 0.38f, 0.90f) :
+                    model == 1 ? float3(0.55f, 0.34f, 0.12f) :
+                    (model == 6 || model == 7) ? float3(0.10f, 0.35f, 0.55f) :
+                    (model == 4 || model == 5) ? float3(0.28f, 0.22f, 0.14f) : float3(0);
+                direct += atmosphere * pow(max(0.0f, 1 - z), 3.0f) * (0.08f + 0.16f * incidence);
+            } else if (model == 2 || model == 1 || model == 6 || model == 7) {
+                float3 atmosphere = model == 2 ? float3(0.12f, 0.40f, 0.85f) :
+                    model == 1 ? float3(0.45f, 0.27f, 0.10f) : float3(0.10f, 0.28f, 0.52f);
+                float haze = exp(-abs(sqrt(distanceSquared) - 1) * 55) * 0.08f;
+                direct += atmosphere * haze;
+            }
+            if (model == 5) {
+                float ringY = (dy + dx * 0.22f) / 0.28f;
+                float ringDistance = length(float2(dx, ringY));
+                if (ringDistance >= 1.13f && ringDistance <= 1.8f && (distanceSquared >= 1 || dy + dx * 0.22f > 0)) {
+                    float bands = 0.60f + 0.12f * sin(ringDistance * 73) + 0.07f * sin(ringDistance * 151) + 0.035f * sin(ringDistance * 319);
+                    float gap = 1 - 0.68f * exp(-pow((ringDistance - 1.53f) / 0.018f, 2.0f));
+                    float edge = clamp(min((ringDistance - 1.13f) * 35, (1.8f - ringDistance) * 35), 0.0f, 1.0f);
+                    float shadow = dx > 0.8f ? 0.48f * exp(-pow((dy + dx * 0.22f) / 0.12f, 2.0f)) : 0;
+                    float opacity = 0.66f * edge * gap;
+                    direct = direct * (1 - opacity) + float3(0.73f, 0.64f, 0.50f) * bands * (1 - shadow) * opacity;
+                }
             }
         }
         direct = min(direct, 1.0f);
-    } else if (mode == 13) {
-        float radius = 0.355f + 0.015f * (p[24] - 0.5f);
-        float2 q = (point - 0.5f) / radius;
-        float distance = length(q);
-        float halo = exp(-max(0.0f, distance - 1) * 6) * 0.20f;
-        float3 background = float3(0.018f, 0.030f, 0.064f) + float3(0.015f, 0.34f, 0.47f) * halo;
-        float vertical = clamp((q.y + 1) * 0.5f, 0.0f, 1.0f);
-        float3 glass = mix(float3(0.20f, 0.91f, 0.67f), float3(0.01f, 0.69f, 0.87f), smoothstep(0.05f, 0.58f, vertical + q.x * 0.12f));
-        glass = mix(glass, float3(0.035f, 0.20f, 0.75f), smoothstep(0.42f, 0.98f, vertical + q.x * 0.10f));
-        float curve = q.y + 0.28f * q.x - (0.16f + complexity * 0.13f) * sin(q.x * 2.8f + phase * 0.20f);
-        float first = smoothstep(-0.15f, -0.10f, curve), second = smoothstep(0.38f, 0.43f, curve);
-        glass = mix(glass, glass * float3(0.60f, 0.86f, 1.03f) + float3(0.02f, 0.035f, 0.10f), first * 0.48f);
-        glass = mix(glass, glass * float3(0.56f, 0.77f, 1.05f), second * 0.38f);
-        float seams = exp(-abs(curve + 0.125f) * 72) * 0.22f + exp(-abs(curve - 0.405f) * 72) * 0.19f;
-        float rim = exp(-abs(distance - 0.985f) * 45) * 0.34f;
-        float2 lightPoint = q + float2(0.45f, 0.63f);
-        float softLight = exp(-dot(lightPoint, lightPoint) * 3.2f) * 0.22f;
-        float depth = 0.75f + 0.25f * sqrt(max(0.0f, 1 - min(1.0f, distance * distance)));
-        glass = glass * depth + float3(0.56f, 0.96f, 1.0f) * (seams + rim + softLight);
-        direct = clamp(mix(background, glass, 1 - smoothstep(0.995f, 1.005f, distance)), 0.0f, 1.0f);
+    } else if (mode == 14) {
+        direct = natureSample(point, p, m);
     } else if (mode == 6) {
         float2 q = point - 0.5f;
         float fold = q.y + 0.22f * sin(q.x * 3.1f + phase) * (1 - symmetry) + 0.11f * sin(q.x * 6 - q.y * 4 + phase * 0.7f);
@@ -397,8 +401,7 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
         float3 luminous = source + (1 - source) * lift;
         color = mix(color, luminous, auroraGlow);
     }
-    if (mode == 6 || mode == 12 || mode == 13) {
-        if (mode == 6) direct = toneColor(direct, uint(p[23]));
+    if (mode == 6 || mode == 12 || mode == 14) {
         float luma = dot(direct, float3(0.2126f, 0.7152f, 0.0722f));
         float3 delta = direct - luma;
         float amount = clamp(p[19] / 100, -1.0f, 1.0f), scale = 1 + amount;
@@ -411,8 +414,7 @@ kernel void wallprRender(device uchar4 *output [[buffer(0)]],
             if (isfinite(maximum)) scale = 1 + (maximum - 1) * amount;
         }
         float3 saturated = luma + delta * scale;
-        float light = mode == 6 && p[23] != 0 ? 0 : ((mode == 12 || mode == 13) ? 0 : clamp(p[20] / 100, -1.0f, 1.0f));
-        color = light < 0 ? saturated * (1 + light) : saturated + (1 - saturated) * light;
+        color = saturated;
     }
     ulong hash = seed ^ (ulong(y) * 0xBF58476D1CE4E5B9ul) ^ (ulong(x) * 0x9E3779B97F4A7C15ul);
     hash = (hash ^ (hash >> 30)) * 0xBF58476D1CE4E5B9ul;
@@ -446,7 +448,6 @@ kernel void wallprGlass(device const uchar4 *source [[buffer(0)]],
                         device uchar4 *output [[buffer(1)]],
                         constant float *p [[buffer(2)]],
                         constant uint *m [[buffer(3)]],
-                        constant float4 *objects [[buffer(4)]],
                         uint2 tid [[thread_position_in_grid]]) {
     uint width = m[0], height = m[1], x = tid.x, y = tid.y + m[2];
     if (x >= width || y >= height) return;
@@ -463,34 +464,6 @@ kernel void wallprGlass(device const uchar4 *source [[buffer(0)]],
         dispersion = abs(displacement) * 0.16f * float2(p[7], p[8]);
         highlight = exp(-local * 28) * 0.38f;
         shade = exp(-(1 - local) * 18) * 0.24f;
-    }
-    float best = 0;
-    for (uint i = 0; i < m[3]; ++i) {
-        float4 object = objects[i * 2], rotation = objects[i * 2 + 1];
-        float2 local = objectLocal(point, object, rotation);
-        uint variant = uint(object.w), shape = variant % 4;
-        float ax = abs(local.x * (0.9f + float(variant % 3) * 0.17f));
-        float ay = abs(local.y * (1.0f + float(variant % 4) * 0.13f));
-        float distance;
-        if (shape == 1) distance = pow(pow(ax, 3.2f) + pow(ay, 3.2f), 1.0f / 3.2f);
-        else if (shape == 2) distance = pow(pow(ax, 1.45f) + pow(ay, 1.45f), 1.0f / 1.45f);
-        else if (shape == 3) distance = length(float2(ax, ay)) + 0.035f * sin(safeAtan2(local.y, local.x) * 3 + p[11]);
-        else distance = length(float2(ax, ay));
-        float edge = distance - object.z;
-        float strength = variant < 4 ? 1 : clamp(p[10] * 14 - float(variant - 4), 0.0f, 1.0f);
-        if (strength <= 0 || edge <= -0.038f || edge >= 0.004f) continue;
-        float t = clamp((edge + 0.038f) / 0.038f, 0.0f, 1.0f);
-        float refraction = strength * 0.013f * sin(t * M_PI_F);
-        if (refraction > best) {
-            best = refraction;
-            float2 direction = local / max(0.00001f, length(local));
-            float2 world = float2(direction.x * rotation.x - direction.y * rotation.y,
-                                  direction.x * rotation.y + direction.y * rotation.x);
-            offset = float2(world.x * p[7] - world.y * p[8], world.x * p[8] + world.y * p[7]) * refraction * p[6];
-            dispersion = offset * 0.08f;
-        }
-        highlight = max(highlight, strength * 0.28f * exp(-pow(edge / 0.0022f, 2.0f)));
-        shade = max(shade, strength * 0.10f * exp(-pow((edge + 0.006f) / 0.004f, 2.0f)));
     }
     float3 color;
     for (int channel = 0; channel < 3; ++channel) {

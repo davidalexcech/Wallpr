@@ -9,10 +9,9 @@ struct WallpaperLook: View {
         VStack(alignment: .leading, spacing: 15) {
             if WallpaperGeneration.usesEditablePalette(editor.composition.generatorID) {
             Picker("Tone", selection: Binding(
-                get: { editor.composition.adjustments.tone ?? .default },
+                get: { editor.composition.adjustments.tone },
                 set: { tone in editor.change("Change Tone", undo: undo) {
                     $0.adjustments.tone = tone
-                    $0.adjustments.toneIsPaletteFilter = true
                 } }
             )) {
                 Text("Default").tag(WallpaperTone.default)
@@ -51,8 +50,8 @@ struct WallpaperLook: View {
                     $0.framing.rotation = 0
                 }
             }
-            .disabled(WallpaperAdjustment.allCases.filter { $0 != .brightness }.allSatisfy { editor.composition.adjustments[$0] == 0 } &&
-                      (editor.composition.adjustments.tone == nil || editor.composition.adjustments.tone == .default) &&
+            .disabled(WallpaperAdjustment.allCases.allSatisfy { editor.composition.adjustments[$0] == 0 } &&
+                      editor.composition.adjustments.tone == .default &&
                       editor.composition.adjustments.glassPanes == 0 && editor.composition.framing.rotation == 0)
             .help("Reset all look values while keeping their locks")
         }
@@ -93,7 +92,6 @@ struct WallpaperLook: View {
                 if adjustment == .symmetry { $0.setSymmetry(value) }
                 else {
                     $0.adjustments[adjustment] = value
-                    if adjustment == .grain { $0.adjustments.grainUsesExpandedRange = true }
                 }
             }
         }
