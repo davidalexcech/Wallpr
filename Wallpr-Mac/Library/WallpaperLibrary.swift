@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct SavedWallpaper: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
@@ -84,25 +85,23 @@ actor WallpaperLibrary {
 
     /// Find older or unreadable stores without touching data from a newer app.
     func outdatedStores() throws -> [String] {
-        try [file, historyFile, draftFile].compactMap { url in
-            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            let data = try Data(contentsOf: url)
-            let decoder = JSONDecoder()
-            guard let version = try? decoder.decode(Version.self, from: data).version else { return url.lastPathComponent }
-            if version < Self.currentVersion { return url.lastPathComponent }
-            if version > Self.currentVersion { return nil }
-            if url == file {
-                guard let archive = try? decoder.decode(Archive.self, from: data),
-                      archive.entries.allSatisfy({ Self.supports($0.composition) }),
-                      Set(archive.entries.map(\.id)).count == archive.entries.count else { return url.lastPathComponent }
-            } else if url == historyFile {
-                guard let archive = try? decoder.decode(HistoryArchive.self, from: data),
-                      archive.entries.allSatisfy({ Self.supports($0.composition) }),
-                      Set(archive.entries.map(\.id)).count == archive.entries.count else { return url.lastPathComponent }
-            } else {
-                guard let draft = try? decoder.decode(Draft.self, from: data), Self.supports(draft.composition) else { return url.lastPathComponent }
+        let logger = Logger(subsystem: "com.davidalexcech.wallpr", category: "Library")
+        return try [file, historyFile, draftFile].compactMap { url in
+            try Task.checkCancellation()
+            do {
+                if url == file { _ = try entries() }
+                else if url == historyFile { _ = try history() }
+                else { _ = try active() }
+                return nil
+            } catch LibraryError.unsupportedVersion(let version) {
+                return version < Self.currentVersion ? url.lastPathComponent : nil
+            } catch let error as DecodingError {
+                logger.error("Unreadable \(url.lastPathComponent, privacy: .public): \(error.localizedDescription)")
+                return url.lastPathComponent
+            } catch LibraryError.invalidComposition {
+                logger.error("Invalid records in \(url.lastPathComponent, privacy: .public)")
+                return url.lastPathComponent
             }
-            return nil
         }
     }
 
@@ -130,11 +129,13 @@ actor WallpaperLibrary {
               Set(archive.entries.map(\.id)).count == archive.entries.count else {
             throw LibraryError.invalidComposition
         }
-        // Validate before touching the current library; preserve the archive version.
+        // Restoring an older backup must never silently downgrade a newer store.
+        _ = try entries()
         try write(archive, to: file)
     }
 
     func entries() throws -> [SavedWallpaper] {
+        try Task.checkCancellation()
         guard let archive = try read(Archive.self, from: file) else { return [] }
         guard archive.entries.allSatisfy({ Self.supports($0.composition) }),
               Set(archive.entries.map(\.id)).count == archive.entries.count else {
@@ -186,6 +187,7 @@ actor WallpaperLibrary {
     }
 
     func history() throws -> [HistoryWallpaper] {
+        try Task.checkCancellation()
         guard let archive = try read(HistoryArchive.self, from: historyFile) else { return [] }
         guard archive.entries.allSatisfy({ Self.supports($0.composition) }),
               Set(archive.entries.map(\.id)).count == archive.entries.count else {

@@ -6,7 +6,7 @@ enum WallpaperExportChecks {
     static func run() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
 
         let wallpaper = WallpaperComposition(gradient: GradientWallpaper(
             seed: 39,
@@ -17,6 +17,9 @@ enum WallpaperExportChecks {
             geometry: .linear(start: GradientPoint(x: 0, y: 0.5), end: GradientPoint(x: 1, y: 0.5))
         ), shapeSelection: .linear)
         try checkDevicePlan(wallpaper, directory: directory)
+        try checkDeviceLookExport(wallpaper, directory: directory)
+        try checkAdaptiveGlowExport(wallpaper, directory: directory)
+        try checkAdaptiveShapeExport(wallpaper, directory: directory)
         try checkFormats(wallpaper, directory: directory)
         try checkGeneratorExports(wallpaper, directory: directory)
         try checkWaveStyleExports(wallpaper, directory: directory)
@@ -30,22 +33,99 @@ enum WallpaperExportChecks {
         print("Passed sRGB PNG, JPEG and HEIF, device and custom dimensions, atomic replacement, cancellation, and a blurred 6K export during editing")
     }
 
+    private static func checkDeviceLookExport(_ composition: WallpaperComposition, directory: URL) throws {
+        var design = composition
+        design.generatorID = WallpaperGeneration.fluidChromeID
+        design.deviceLooks = DeviceLooks()
+        design.deviceLooks?[.iPhone] = DeviceLook(complexity: 90, symmetry: 45)
+        let size = WallpaperSize(width: 128, height: 128)
+        let fitted = design.fitted(for: .iPhone)
+        let url = directory.appending(path: "device-look.png")
+        try WallpaperExporter.write(WallpaperExportRequest(composition: fitted, size: size, format: .png),
+                                    to: WallpaperExportDestination(url: url))
+        let exported = try load(url, size: size, format: .png)
+        let expected = try GradientRenderer.image(for: design.gradient, width: size.width, height: size.height,
+                                                   adjustments: fitted.adjustments, viewport: size,
+                                                   generatorID: design.generatorID)
+        for (x, y) in [(0.23, 0.41), (0.50, 0.50), (0.70, 0.61)] {
+            try check(pixel(exported, fractionX: x, fractionY: y) == pixel(expected, fractionX: x, fractionY: y),
+                      "The exported image contains the selected device look")
+        }
+        try check(fitted.adjustments.complexity != design.adjustments.complexity,
+                  "A device look does not change the shared composition")
+    }
+
+    private static func checkAdaptiveShapeExport(_ composition: WallpaperComposition, directory: URL) throws {
+        var design = composition
+        for id in [WallpaperGeneration.opticalOrbitsID, WallpaperGeneration.softHorizonID] {
+        design.generatorID = id
+        for (index, screen) in [WallpaperSize(width: 150, height: 100), WallpaperSize(width: 100, height: 150)].enumerated() {
+            let square = WallpaperSize(width: 150, height: 150)
+            let url = directory.appending(path: "\(id)-\(index).png")
+            try WallpaperExporter.write(WallpaperExportRequest(composition: design, size: square, format: .png, shapeViewport: screen),
+                                        to: WallpaperExportDestination(url: url))
+            let exported = try load(url, size: square, format: .png)
+            let preview = try GradientRenderer.image(for: design.gradient, width: screen.width, height: screen.height,
+                                                    viewport: screen, generatorID: design.generatorID)
+            for (x, y) in [(0.23, 0.41), (0.50, 0.50), (0.70, 0.61)] {
+                let px = min(screen.width - 1, Int(x * Double(screen.width)))
+                let py = min(screen.height - 1, Int(y * Double(screen.height)))
+                let a = try pixel(preview, fractionX: (Double(px) + 0.5) / Double(screen.width), fractionY: (Double(py) + 0.5) / Double(screen.height))
+                let b = try pixel(exported, fractionX: (Double(px + (150 - screen.width) / 2) + 0.5) / 150, fractionY: (Double(py + (150 - screen.height) / 2) + 0.5) / 150)
+                try check(zip(a, b).allSatisfy { abs(Int($0) - Int($1)) <= 2 },
+                          "\(id) keeps the same device composition in the square PNG export")
+            }
+        }
+        }
+    }
+
+    private static func checkAdaptiveGlowExport(_ composition: WallpaperComposition, directory: URL) throws {
+        var design = composition
+        design.generatorID = WallpaperGeneration.luminousMistID
+        let screen = WallpaperSize(width: 150, height: 100)
+        let square = WallpaperSize(width: 150, height: 150)
+        let url = directory.appending(path: "adaptive-glow.png")
+        let request = WallpaperExportRequest(composition: design, size: square, format: .png, shapeViewport: screen)
+        try WallpaperExporter.write(request, to: WallpaperExportDestination(url: url))
+        let exported = try load(url, size: square, format: .png)
+        let preview = try GradientRenderer.image(for: design.gradient, width: screen.width, height: screen.height,
+                                                adjustments: design.adjustments, viewport: screen, generatorID: design.generatorID)
+        let previewPixel = try pixel(preview, fractionX: 60.5 / 150, fractionY: 30.5 / 100)
+        let exportPixel = try pixel(exported, fractionX: 60.5 / 150, fractionY: 55.5 / 150)
+        try check(zip(previewPixel, exportPixel).allSatisfy { abs(Int($0) - Int($1)) <= 2 },
+                  "The centered device crop of a square glow export matches its preview")
+    }
+
     private static func checkDevicePlan(_ composition: WallpaperComposition, directory: URL) throws {
         var design = composition
         design.deviceFittings.mac.x = 0.12
         design.deviceFittings.iPad.rotation = 35
         design.deviceFittings.iPhone.scale = 1.4
+        design.deviceFittings.iPadLandscape = ArtworkTransform(x: -0.15)
+        design.deviceLooks = DeviceLooks()
+        design.deviceLooks?[.iPhone] = DeviceLook(complexity: 85)
+        design.deviceLooks?[.iPadLandscape] = DeviceLook(complexity: 37)
         let plan = DeviceExportPlan.all(for: design)
-        try check(plan.count == 3 && plan[0].request.size == WallpaperCanvas.size &&
+        try check(plan[0].request.shapeViewport == WallpaperDevice.mac.size &&
+                  plan[1].request.shapeViewport == WallpaperDevice.iPadPortrait.size &&
+                  plan[2].request.shapeViewport == WallpaperDevice.iPadLandscape.size &&
+                  plan[3].request.shapeViewport == WallpaperDevice.iPhone.size,
+                  "Each device export retains its screen aspect for adaptive shapes")
+        try check(plan.count == 4 && plan[0].request.size == WallpaperCanvas.size &&
                   plan[1].request.size == WallpaperSize(width: 2360, height: 2360) &&
-                  plan[2].request.size == WallpaperDevice.iPhone.size,
-                  "Device exports use a 6K Mac square, an orientation-safe iPad square, and an iPhone portrait")
+                  plan[2].request.size == WallpaperSize(width: 2360, height: 2360) &&
+                  plan[3].request.size == WallpaperDevice.iPhone.size,
+                  "Device exports include a 6K Mac square, both iPad orientations, and an iPhone portrait")
         try check(plan[0].request.composition.framing == design.fitted(for: .mac).framing &&
-                  plan[1].request.composition.framing == design.fitted(for: .iPadLandscape).framing &&
-                  plan[2].request.composition.framing == design.fitted(for: .iPhone).framing,
+                  plan[1].request.composition.framing == design.fitted(for: .iPadPortrait).framing &&
+                  plan[2].request.composition.framing == design.fitted(for: .iPadLandscape).framing &&
+                  plan[3].request.composition.framing == design.fitted(for: .iPhone).framing &&
+                  plan[2].request.composition.adjustments.complexity == 37 &&
+                  plan[3].request.composition.adjustments.complexity == 85,
                   "Each export snapshots the matching device framing, including both iPad orientations")
         try check(plan[0].request.composition.framing != plan[1].request.composition.framing &&
-                  plan[1].request.composition.framing != plan[2].request.composition.framing,
+                  plan[1].request.composition.framing != plan[2].request.composition.framing &&
+                  plan[2].request.composition.framing != plan[3].request.composition.framing,
                   "Device crops remain independent")
         let occupied = directory.appending(path: "occupied.png")
         try Data("keep".utf8).write(to: occupied)
@@ -78,9 +158,10 @@ enum WallpaperExportChecks {
         let request = WallpaperExportRequest(composition: scenery, size: size, format: .png)
         try WallpaperExporter.write(request, to: WallpaperExportDestination(url: url))
         let exported = try load(url, size: size, format: .png)
+        guard let options = scenery.natureOptions else { throw Failure(description: "Missing scenery options") }
         let rendered = try GradientRenderer.image(for: scenery.gradient, width: size.width, height: size.height,
             adjustments: scenery.adjustments, viewport: size, generatorID: scenery.generatorID,
-            natureOptions: scenery.natureOptions!, backend: .cpu)
+            natureOptions: options, backend: .cpu)
         try check(pixel(exported, fractionX: 0.37, fractionY: 0.62) == pixel(rendered, fractionX: 0.37, fractionY: 0.62),
                   "Scenery export uses the selected preset")
     }
@@ -121,6 +202,20 @@ enum WallpaperExportChecks {
 
     private static func checkEditableGeneratorExports(_ composition: WallpaperComposition, directory: URL) throws {
         let size = WallpaperSize(width: 160, height: 100)
+        var radiant = composition
+        radiant.generatorID = WallpaperGeneration.radiantCoreID
+        radiant.radiantCenter = GradientPoint(x: 0.68, y: 0.42)
+        let radiantURL = directory.appending(path: "editable-star.png")
+        try WallpaperExporter.write(WallpaperExportRequest(composition: radiant, size: size, format: .png),
+                                    to: WallpaperExportDestination(url: radiantURL))
+        let radiantExport = try load(radiantURL, size: size, format: .png)
+        let radiantPreview = try GradientRenderer.image(for: radiant.gradient, width: size.width, height: size.height,
+            viewport: size, generatorID: radiant.generatorID, radiantCenter: radiant.radiantCenter)
+        for point in [(0.23, 0.31), (0.50, 0.50), (0.76, 0.72)] {
+            try check(pixel(radiantExport, fractionX: point.0, fractionY: point.1) ==
+                      pixel(radiantPreview, fractionX: point.0, fractionY: point.1),
+                      "The moved star is retained in the exported wallpaper")
+        }
         for id in [WallpaperGeneration.layeredPaperID, WallpaperGeneration.magneticFieldsID] {
             var design = composition
             design.generatorID = id
@@ -212,13 +307,23 @@ enum WallpaperExportChecks {
         let destination = try WallpaperExportDestination(url: url)
         let request = WallpaperExportRequest(composition: composition,
                                              size: WallpaperSize(width: 6144, height: 6144), format: .png)
-        let cancelled = Task { try WallpaperExporter.write(request, to: destination) }
-        cancelled.cancel()
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try WallpaperExporter.write(request, to: destination)
+        }
         do {
             try await cancelled.value
             throw Failure(description: "Cancelled export completed")
         } catch is CancellationError {}
         try check(Data(contentsOf: url) == data, "Cancellation preserves an existing destination")
+        let batch = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try WallpaperExporter.writeDevices(for: composition, in: directory)
+        }
+        do {
+            try await batch.value
+            throw Failure(description: "Canceled batch started rendering")
+        } catch is CancellationError {}
     }
 
     @MainActor

@@ -10,14 +10,24 @@
   · <a href="https://github.com/davidalexcech/Wallpr/releases">All releases</a>
 </p>
 
-Make a wallpaper that feels like yours. Explore gradients, flowing shapes, light and space, then make every design your own.
+Create gradients, flowing shapes, light effects and space scenes on a square 6K canvas.
 
 - **Discover** new designs and variations with a click.
 - **Create** with colors, effects, brushes and editable objects.
 - **Preview** your wallpaper on Mac, iPad and iPhone, with framing for each device.
 - **Keep and share** favorites in your local library, or export them as PNG, JPEG or HEIF.
 
-Wallpr is for Apple silicon Macs running macOS 14 or later. Your wallpapers and history stay on your Mac.
+Wallpr runs on **Apple silicon Macs with macOS 14 or later**. Your library, history and draft stay on your Mac.
+
+## Make your first wallpaper
+
+Choose a thumbnail in **Generators**. Use **New Variation** to keep the colors and try a different layout. Use **New Colors** to keep the layout and explore another palette.
+
+Press **⇧⌘S** to save an editable copy or **⌘S** to open export options. Wallpr converts Display P3 input to sRGB and exports tagged sRGB images. Custom dimensions can reach 8192 pixels per side.
+
+[Compare all generators](docs/GENERATORS.md) · [Explore the editor and keyboard shortcuts](docs/USER-GUIDE.md) · [Compare export sizes](docs/USER-GUIDE.md#export-sizes)
+
+[![Wallpr editor with a warm gradient, generator previews and color controls](docs/assets/wallpr-editor.png)](docs/USER-GUIDE.md)
 
 ## Get Wallpr
 
@@ -28,7 +38,7 @@ brew tap davidalexcech/wallpr https://github.com/davidalexcech/Wallpr
 brew install --cask davidalexcech/wallpr/wallpr
 ```
 
-See the release notes for signing and installation details; macOS may block builds that aren’t notarized. Back up your library before switching to an older version, as older versions may not open newer wallpaper formats.
+Check the release notes for signing details. macOS may block builds that aren’t notarized. Back up your library before switching to an older version, as older versions may not open newer wallpaper formats.
 
 To update a Homebrew installation:
 

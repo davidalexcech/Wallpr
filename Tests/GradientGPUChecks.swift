@@ -58,13 +58,32 @@ enum GradientGPUChecks {
                 throw Failure(description: "Moon Metal parity failed: mean \(Double(total) / Double(cpu.count))")
             }
         }
-        let generators = [GradientGenerator.id, WallpaperGeneration.wavesID, WallpaperGeneration.causticsID,
+        do {
+            let wallpaper = GradientGenerator.generate(seed: 240, selection: .linear)
+            let objects = WallpaperObject.generated(for: WallpaperGeneration.planetsID, seed: 240, symmetry: 20)
+            func mercury(_ backend: GradientRenderer.Backend) throws -> Data {
+                let image = try GradientRenderer.image(for: wallpaper, width: 129, height: 137,
+                    framing: ArtworkTransform(x: 0.1, y: -0.07, scale: 1.3, rotation: 17),
+                    adjustments: WallpaperAdjustments(saturation: 17, grain: 23, complexity: 56, symmetry: 20),
+                    viewport: WallpaperSize(width: 3024, height: 1964),
+                    generatorID: WallpaperGeneration.planetsID, objects: objects, backend: backend)
+                guard let bytes = image.dataProvider?.data else { throw Failure(description: "Missing planet pixels") }
+                return bytes as Data
+            }
+            let cpu = try mercury(.cpu), gpu = try mercury(.gpu)
+            let error = zip(cpu, gpu).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+            guard Double(error) / Double(cpu.count) < 0.05 else {
+                throw Failure(description: "Neutral planet Metal parity failed: mean \(Double(error) / Double(cpu.count))")
+            }
+        }
+        let generators = [GradientGenerator.id, WallpaperGeneration.cosmicVeilID, WallpaperGeneration.silkenCurrentID, WallpaperGeneration.chromaticWhirlID, WallpaperGeneration.luminousMistID, "radiant-core", WallpaperGeneration.vaporDriftID, WallpaperGeneration.wavesID, WallpaperGeneration.causticsID,
                           WallpaperGeneration.prismsID, WallpaperGeneration.liquidInkID,
                           WallpaperGeneration.liquidMetalID, WallpaperGeneration.dichroicFilmID,
                           WallpaperGeneration.contoursID, WallpaperGeneration.layeredPaperID,
                           WallpaperGeneration.magneticFieldsID,
                           WallpaperGeneration.auroraID, WallpaperGeneration.planetsID,
-                          WallpaperGeneration.starfieldID, WallpaperGeneration.earthID]
+                          WallpaperGeneration.starfieldID, WallpaperGeneration.earthID, WallpaperGeneration.spectralFlowID,
+                          WallpaperGeneration.opticalOrbitsID, WallpaperGeneration.fluidChromeID, WallpaperGeneration.softHorizonID]
         let framing = ArtworkTransform(x: 0.1, y: -0.07, scale: 1.3, rotation: 17)
         let look = WallpaperAdjustments(saturation: 17, grain: 23, complexity: 56, symmetry: 20, tone: .light)
         for (number, id) in generators.enumerated() {
@@ -101,6 +120,25 @@ enum GradientGPUChecks {
                 }
             }
         }
+        for size in [WallpaperSize(width: 150, height: 100), WallpaperSize(width: 100, height: 150)] {
+            for seed: UInt64 in [12, 91, 718] {
+                for detail in [0.0, 100.0] {
+                    let wallpaper = GradientGenerator.generate(seed: seed, selection: .linear)
+                    func chrome(_ backend: GradientRenderer.Backend) throws -> Data {
+                        let image = try GradientRenderer.image(for: wallpaper, width: size.width, height: size.height,
+                            adjustments: WallpaperAdjustments(complexity: detail, symmetry: 35), viewport: size,
+                            generatorID: WallpaperGeneration.fluidChromeID, backend: backend)
+                        guard let pixels = image.dataProvider?.data else { throw Failure(description: "Missing fluid chrome pixels") }
+                        return pixels as Data
+                    }
+                    let cpu = try chrome(.cpu), gpu = try chrome(.gpu)
+                    let error = zip(cpu, gpu).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+                    guard Double(error) / Double(cpu.count) < 0.05 else {
+                        throw Failure(description: "Fluid Chrome Metal parity failed at \(size), seed \(seed), detail \(detail)")
+                    }
+                }
+            }
+        }
         var glassLook = WallpaperAdjustments(blur: 45, tone: .default)
         glassLook.glassPanes = 12
         let glassWallpaper = GradientGenerator.generate(seed: 472, selection: .radial)
@@ -115,6 +153,28 @@ enum GradientGPUChecks {
         let glassError = zip(cpuGlass, gpuGlass).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
         guard Double(glassError) / Double(cpuGlass.count) < 0.3 else {
             throw Failure(description: "Metal parity failed for rotated post-blur glass")
+        }
+        do {
+            var look = WallpaperAdjustments(blur: 28)
+            look.selectOverlay(.pixel)
+            look.pixelIntensity = 100
+            let wallpaper = GradientGenerator.generate(seed: 916, selection: .radial)
+            func pixelImage(_ backend: GradientRenderer.Backend) throws -> Data {
+                let image = try GradientRenderer.image(for: wallpaper, width: 512, height: 512,
+                    adjustments: look, viewport: WallpaperCanvas.size, backend: backend)
+                guard let pixels = image.dataProvider?.data else { throw Failure(description: "Missing pixel overlay pixels") }
+                return pixels as Data
+            }
+            let cpu = try pixelImage(.cpu), gpu = try pixelImage(.gpu)
+            var sum = 0, outliers = 0
+            for (a, b) in zip(cpu, gpu) {
+                let delta = abs(Int(a) - Int(b))
+                sum += delta
+                if delta > 4 { outliers += 1 }
+            }
+            guard Double(sum) / Double(cpu.count) < 0.6 && Double(outliers) / Double(cpu.count) < 0.02 else {
+                throw Failure(description: "Pixel overlay Metal parity failed: mean \(Double(sum) / Double(cpu.count)), outliers \(outliers)")
+            }
         }
         // Extreme detail, symmetry, seed, and transform values exercise precision and hard bands.
         for id in generators {
@@ -161,7 +221,9 @@ enum GradientGPUChecks {
         }
         for id in [WallpaperGeneration.auroraID, WallpaperGeneration.magneticFieldsID,
                    WallpaperGeneration.layeredPaperID] {
-            var layers = WallpaperObject.generated(for: id, seed: 54, symmetry: 20)!
+            guard var layers = WallpaperObject.generated(for: id, seed: 54, symmetry: 20), !layers.isEmpty else {
+                throw Failure(description: "Missing layers for \(id)")
+            }
             layers[0].center.x += 0.08
             layers[0].rotation = 29
             layers[0].radius *= 0.8
@@ -184,18 +246,22 @@ enum GradientGPUChecks {
             BrushDab(center: GradientPoint(x: 0.6, y: 0.48), dx: 0.1, dy: 0.05)])
         let gpuBrush = try GradientRenderer.image(for: wallpaper, width: 129, height: 137, brushStrokes: [stroke], backend: .gpu)
         let cpuBrush = try GradientRenderer.image(for: wallpaper, width: 129, height: 137, brushStrokes: [stroke], backend: .cpu)
-        let gpuBytes = gpuBrush.dataProvider!.data! as Data, cpuBytes = cpuBrush.dataProvider!.data! as Data
+        func bytes(_ image: CGImage) throws -> Data {
+            guard let data = image.dataProvider?.data else { throw Failure(description: "Missing pixel buffer") }
+            return data as Data
+        }
+        let gpuBytes = try bytes(gpuBrush), cpuBytes = try bytes(cpuBrush)
         let brushError = zip(gpuBytes, cpuBytes).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
         guard Double(brushError) / Double(gpuBytes.count) < 0.05 else { throw Failure(description: "GPU brush displacement differs from the CPU") }
         let blurLook = WallpaperAdjustments(grain: 80, complexity: 35, blur: 20, tone: .default)
         let blurredCPU = try GradientRenderer.image(for: wallpaper, width: 129, height: 137, adjustments: blurLook, backend: .cpu)
         let blurredGPU = try GradientRenderer.image(for: wallpaper, width: 129, height: 137, adjustments: blurLook, backend: .gpu)
-        let blurCPUBytes = blurredCPU.dataProvider!.data! as Data, blurGPUBytes = blurredGPU.dataProvider!.data! as Data
+        let blurCPUBytes = try bytes(blurredCPU), blurGPUBytes = try bytes(blurredGPU)
         let blurError = zip(blurCPUBytes, blurGPUBytes).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
         guard Double(blurError) / Double(blurCPUBytes.count) < 0.08 else { throw Failure(description: "GPU grain after blur differs from the CPU") }
         let auto = try GradientRenderer.image(for: wallpaper, width: 80, height: 60, generatorID: "unsupported")
         let cpu = try GradientRenderer.image(for: wallpaper, width: 80, height: 60, generatorID: "unsupported", backend: .cpu)
-        guard auto.dataProvider?.data == cpu.dataProvider?.data else { throw Failure(description: "Unsupported generators must use the CPU fallback") }
+        guard try bytes(auto) == bytes(cpu) else { throw Failure(description: "Unsupported generators must use the CPU fallback") }
         do {
             _ = try GradientRenderer.image(for: wallpaper, width: 80, height: 60, generatorID: "unsupported", backend: .gpu)
             throw Failure(description: "Forced GPU must reject unsupported generators")

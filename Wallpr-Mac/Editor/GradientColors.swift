@@ -6,11 +6,14 @@ struct GradientColors: View {
     @Binding var previewPalette: [GradientStop]?
     @Environment(\.undoManager) private var undo
 
+    @State private var colorError: String?
+    @State private var copiedHex: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedID: GradientStop.ID?
     @State private var showsPalettes = false
     @State private var paletteSearch = ""
     @State private var paletteCount = 0
-    @State private var paletteTone: WallpaperTone? = nil
+    @State private var paletteCategory: PaletteCategory? = nil
     @State private var hoveredPalette: Int?
     @State private var dragStart: GradientStop?
     @GestureState private var dragging = false
@@ -23,6 +26,10 @@ struct GradientColors: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             stopRamp
+            if let colorError {
+                Label(colorError, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack(spacing: 10) {
                 if let selected {
                     ColorPicker("Selected Color", selection: color(for: selected), supportsOpacity: false)
@@ -48,10 +55,12 @@ struct GradientColors: View {
             }
             .buttonStyle(.borderless)
             if let selected {
-                Stepper(value: Binding(
-                    get: { selected.position * 100 },
-                    set: { move(selected.id, to: $0 / 100) }
-                ), in: 0...100, step: 1) {
+                Stepper(
+                    value: Binding(
+                        get: { selected.position * 100 },
+                        set: { move(selected.id, to: $0 / 100) }
+                    ), in: 0...100, step: 1
+                ) {
                     HStack {
                         Text("Position")
                         Spacer()
@@ -63,18 +72,65 @@ struct GradientColors: View {
                 .accessibilityValue(Text(selected.position, format: .percent.precision(.fractionLength(0...1))))
                 .help("Adjust the selected color’s position")
             }
-            Button("Distribute Colors Evenly") {
-                editor.change("Distribute Colors", undo: undo) { $0.gradient.distributeStops() }
+            HStack {
+                if let hex = selected?.color.hexString {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        if NSPasteboard.general.setString(hex, forType: .string) {
+                            copiedHex = hex
+                            colorError = nil
+                        } else { colorError = "Couldn’t copy the selected color." }
+                    } label: {
+                        Label(hex, systemImage: copiedHex == hex ? "checkmark" : "doc.on.doc")
+                            .font(.system(.caption, design: .monospaced).weight(.medium))
+                            .foregroundStyle(copiedHex == hex ? Color.green : Color.primary)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(.borderless)
+                    .help(copiedHex == hex ? "Copied" : "Copy HEX color")
+                    .accessibilityLabel("Copy color \(hex)")
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: copiedHex)
+                    .task(id: copiedHex) {
+                        guard copiedHex != nil else { return }
+                        do {
+                            try await Task.sleep(for: .seconds(1.4))
+                            copiedHex = nil
+                        } catch is CancellationError {
+                            return
+                        } catch { colorError = error.localizedDescription }
+                    }
+                }
+                Spacer()
+                Button("Space Evenly", systemImage: "distribute.horizontal.center") {
+                    editor.change("Distribute Colors", undo: undo) { $0.gradient.distributeStops() }
+                }
+                .controlSize(.small)
+                .help("Space the colors evenly across the gradient")
             }
-            .help("Space the colors evenly across the gradient")
         }
         .padding(14)
         .onChange(of: showsPalettes) { _, shown in
-            if !shown { previewPalette = nil; hoveredPalette = nil; focusedPalette = nil }
+            if !shown {
+                previewPalette = nil
+                hoveredPalette = nil
+                focusedPalette = nil
+            }
         }
-        .onChange(of: paletteSearch) { _, _ in previewPalette = nil; hoveredPalette = nil; focusedPalette = nil }
-        .onChange(of: paletteCount) { _, _ in previewPalette = nil; hoveredPalette = nil; focusedPalette = nil }
-        .onChange(of: paletteTone) { _, _ in previewPalette = nil; hoveredPalette = nil; focusedPalette = nil }
+        .onChange(of: paletteSearch) { _, _ in
+            previewPalette = nil
+            hoveredPalette = nil
+            focusedPalette = nil
+        }
+        .onChange(of: paletteCount) { _, _ in
+            previewPalette = nil
+            hoveredPalette = nil
+            focusedPalette = nil
+        }
+        .onChange(of: paletteCategory) { _, _ in
+            previewPalette = nil
+            hoveredPalette = nil
+            focusedPalette = nil
+        }
         .onChange(of: focusedPalette) { _, id in
             guard showsPalettes else { return }
             if let id, let palette = GradientPalette.catalog.first(where: { $0.id == id }) {
@@ -83,7 +139,10 @@ struct GradientColors: View {
                 previewPalette = nil
             }
         }
-        .onDisappear { previewPalette = nil; hoveredPalette = nil }
+        .onDisappear {
+            previewPalette = nil
+            hoveredPalette = nil
+        }
         .onChange(of: focusedID) { _, id in
             if let id { selectedID = id }
         }
@@ -140,25 +199,28 @@ struct GradientColors: View {
             nudge(stop.id, by: press.key == .leftArrow ? -step : step)
             return .handled
         }
-        .highPriorityGesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
-            .updating($dragging) { _, active, _ in active = true }
-            .onChanged { gesture in
-                if dragStart == nil {
-                    dragStart = stop
-                    selectedID = stop.id
-                    editor.beginInteraction("Move Color")
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                .updating($dragging) { _, active, _ in active = true }
+                .onChanged { gesture in
+                    if dragStart == nil {
+                        dragStart = stop
+                        selectedID = stop.id
+                        editor.beginInteraction("Move Color")
+                    }
+                    if let dragStart, dragStart.id == stop.id {
+                        move(stop.id, to: dragStart.position + gesture.translation.width / track)
+                    }
                 }
-                if let dragStart, dragStart.id == stop.id {
-                    move(stop.id, to: dragStart.position + gesture.translation.width / track)
-                }
-            }
-            .onEnded { _ in finishStopDrag() }
+                .onEnded { _ in finishStopDrag() }
         )
         .help("Drag or press the arrow keys to move this color. Hold Option for finer steps.")
         .accessibilityLabel("Color \(number)")
         .accessibilityValue(Text(stop.position, format: .percent.precision(.fractionLength(0...1))))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityHint("Select this color to recolor it. Adjust its position with the arrow keys or VoiceOver actions.")
+        .accessibilityHint(
+            "Select this color to recolor it. Adjust its position with the arrow keys or VoiceOver actions."
+        )
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: nudge(stop.id, by: 0.01)
@@ -169,7 +231,8 @@ struct GradientColors: View {
     }
 
     private var palettes: some View {
-        let matches = GradientPalette.filtered(search: paletteSearch, tone: paletteTone, colorCount: paletteCount)
+        let matches = GradientPalette.filtered(
+            search: paletteSearch, colorCount: paletteCount, category: paletteCategory)
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -178,25 +241,17 @@ struct GradientColors: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button { showsPalettes = false } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Close palettes")
-                    .help("Close palettes")
+                Button {
+                    showsPalettes = false
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Close palettes")
+                .help("Close palettes")
             }
             HStack(spacing: 10) {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search names or colors", text: $paletteSearch)
-                        .textFieldStyle(.plain)
-                    if !paletteSearch.isEmpty {
-                        Button { paletteSearch = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Clear palette search")
-                    }
-                }
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                StudioSearchField(title: "Search names or colors", text: $paletteSearch)
                 Menu {
                     Button("Any number of colors") { paletteCount = 0 }
                     Divider()
@@ -205,21 +260,22 @@ struct GradientColors: View {
                     Button("4 colors") { paletteCount = 4 }
                     Button("5 or more colors") { paletteCount = 5 }
                 } label: {
-                    Label(paletteCount == 0 ? "All colors" : (paletteCount == 5 ? "5+ colors" : "\(paletteCount) colors"),
-                          systemImage: "slider.horizontal.3")
+                    Label(
+                        paletteCount == 0 ? "All colors" : (paletteCount == 5 ? "5+ colors" : "\(paletteCount) colors"),
+                        systemImage: "slider.horizontal.3")
                 }
                 .fixedSize()
                 .help("Filter by number of color stops")
             }
-            Picker("Tone", selection: $paletteTone) {
-                Text("All").tag(WallpaperTone?.none)
-                ForEach(WallpaperTone.allCases, id: \.self) { tone in
-                    Text(tone.title).tag(Optional(tone))
+            Picker("Category", selection: $paletteCategory) {
+                Text("All").tag(PaletteCategory?.none)
+                ForEach(PaletteCategory.allCases, id: \.self) { category in
+                    Text(category.rawValue).tag(Optional(category))
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .help("Filter palettes by tone")
+            .help("Filter palettes by category")
             HStack {
                 Text("\(matches.count) \(matches.count == 1 ? "palette" : "palettes")")
                 Spacer()
@@ -232,7 +288,7 @@ struct GradientColors: View {
                     Text("Try a different name, color, or filter.").foregroundStyle(.secondary)
                     Button("Clear Filters") {
                         paletteSearch = ""
-                        paletteTone = nil
+                        paletteCategory = nil
                         paletteCount = 0
                     }
                 }
@@ -240,11 +296,11 @@ struct GradientColors: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
-                        ForEach(WallpaperTone.allCases, id: \.self) { tone in
-                            let section = matches.filter { $0.tone == tone }
+                        ForEach(PaletteCategory.allCases, id: \.self) { category in
+                            let section = matches.filter { $0.category == category }
                             if !section.isEmpty {
                                 HStack(alignment: .firstTextBaseline) {
-                                    Text(tone.title).font(.headline)
+                                    Text(category.rawValue).font(.headline)
                                     Text("\(section.count)").font(.caption).foregroundStyle(.secondary)
                                 }
                                 .padding(.top, 2)
@@ -256,7 +312,7 @@ struct GradientColors: View {
                     }
                     .padding(.horizontal, 2).padding(.bottom, 4)
                 }
-                .id(paletteTone?.rawValue ?? "all")
+                .id(paletteCategory?.rawValue ?? "all")
             }
         }
         .padding(20)
@@ -280,8 +336,11 @@ struct GradientColors: View {
                 }.font(.callout)
             }
             .padding(8)
-            .background(hoveredPalette == palette.id || focusedPalette == palette.id ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.045),
-                        in: RoundedRectangle(cornerRadius: 10))
+            .background(
+                hoveredPalette == palette.id || focusedPalette == palette.id
+                    ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.045),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
                     .strokeBorder(isSelected ? Color.accentColor.opacity(0.7) : Color.clear, lineWidth: 1)
@@ -290,7 +349,7 @@ struct GradientColors: View {
         }
         .buttonStyle(.plain)
         .focused($focusedPalette, equals: palette.id)
-        .accessibilityLabel("\(palette.name), \(palette.tone.title), \(palette.colors.count) colors")
+        .accessibilityLabel("\(palette.name), \(palette.category.rawValue), \(palette.colors.count) colors")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help("Preview \(palette.name); select to apply")
         .onHover { hovering in
@@ -308,9 +367,11 @@ struct GradientColors: View {
         Binding {
             stop.color.swiftUIColor
         } set: { newColor in
-            guard let rgb = NSColor(newColor).usingColorSpace(.sRGB) else { return }
-            let color = GradientColor(red: (0...1).clamping(rgb.redComponent), green: (0...1).clamping(rgb.greenComponent),
-                                      blue: (0...1).clamping(rgb.blueComponent))
+            guard let color = GradientColor(converting: NSColor(newColor).cgColor) else {
+                colorError = "This color couldn’t be converted to sRGB. Choose another color."
+                return
+            }
+            colorError = nil
             editor.change("Change Color", undo: undo) { $0.gradient.recolorStop(stop.id, with: color) }
         }
     }

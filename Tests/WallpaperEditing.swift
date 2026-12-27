@@ -6,6 +6,7 @@ enum WallpaperEditing {
         let composition = try checkStopEdits()
         try checkRendering(composition)
         try checkGeneratorCatalog()
+        try checkDeviceLooks(composition)
         try checkPlanetCreation(composition)
         try checkGenerationActions(composition)
         try await checkGeneratorGallery(composition)
@@ -24,9 +25,38 @@ enum WallpaperEditing {
         print("Passed stop and palette editing, framing, adjustments, grouped undo, and library round trip")
     }
 
+    private static func checkDeviceLooks(_ source: WallpaperComposition) throws {
+        var composition = source
+        composition.adjustments.complexity = 27
+        composition.adjustments.blur = 13
+        composition.deviceLooks = DeviceLooks()
+        composition.deviceLooks?[.iPhone] = DeviceLook(complexity: 82, symmetry: 45)
+        composition.deviceLooks?[.iPadLandscape] = DeviceLook(blur: 33)
+        composition.deviceFittings.iPad.x = 0.1
+        composition.deviceFittings.iPadLandscape = ArtworkTransform(x: -0.2)
+        try check(composition.fitted(for: .iPhone).adjustments.complexity == 82 &&
+                  composition.fitted(for: .iPhone).adjustments.blur == 13 &&
+                  composition.fitted(for: .mac).adjustments.complexity == 27 &&
+                  composition.fitted(for: .iPadLandscape).adjustments.blur == 33 &&
+                  composition.fitted(for: .iPadPortrait).adjustments.blur == 13,
+                  "Device overrides are independent and inherit unspecified shared settings")
+        try check(composition.fitted(for: .iPadPortrait).framing.x != composition.fitted(for: .iPadLandscape).framing.x,
+                  "Both iPad orientations retain separate framing")
+        try check(try JSONDecoder().decode(WallpaperComposition.self, from: JSONEncoder().encode(composition)) == composition,
+                  "Device adjustments survive archive round trips")
+        var legacy = try require(JSONSerialization.jsonObject(with: JSONEncoder().encode(composition)) as? [String: Any])
+        legacy.removeValue(forKey: "deviceLooks")
+        var fittings = try require(legacy["deviceFittings"] as? [String: Any])
+        fittings.removeValue(forKey: "iPadLandscape")
+        legacy["deviceFittings"] = fittings
+        let restored = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: legacy))
+        try check(restored.deviceLooks == nil && restored.deviceFittings[.iPadLandscape] == restored.deviceFittings[.iPadPortrait],
+                  "Older documents inherit their shared look and iPad framing")
+    }
+
     private static func checkNatureScenery(_ composition: WallpaperComposition) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         let library = WallpaperLibrary(directory: directory)
         var scenery = try require(WallpaperGeneration.switching(composition, to: WallpaperGeneration.natureID, seed: 33))
         try check(scenery.natureOptions?.randomScene == true, "Scenery starts in random mode")
@@ -128,7 +158,7 @@ enum WallpaperEditing {
             var variedRows = 0
             for row in 0..<96 {
                 let red = (0..<48).map { mid[(row * 96 + $0) * 4] }
-                if Int(red.max()!) - Int(red.min()!) > 4 { variedRows += 1 }
+                if let hi = red.max(), let lo = red.min(), Int(hi) - Int(lo) > 4 { variedRows += 1 }
             }
             try check(variedRows > 12, "Half symmetry preserves horizontal detail in the left half")
             for style in NatureStyle.allCases {
@@ -164,7 +194,7 @@ enum WallpaperEditing {
 
     private static func checkOutdatedStores(_ composition: WallpaperComposition) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let library = WallpaperLibrary(directory: directory)
         let old = Data(#"{"version":22,"entries":[]}"#.utf8)
@@ -183,7 +213,8 @@ enum WallpaperEditing {
         try check(recorded.count == 1 && recorded[0].composition == composition, "History records after reset")
         let backups = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.contains(".backup-") }
-        try check(backups.count == 2 && backups.allSatisfy { (try? Data(contentsOf: $0)) == old }, "Original stores are preserved")
+        let contents = try backups.map { try Data(contentsOf: $0) }
+        try check(contents.count == 2 && contents.allSatisfy { $0 == old }, "Original stores are preserved")
         do {
             try await library.resetOutdatedStores(stores)
             throw Failure(description: "Reset replaced current stores")
@@ -209,14 +240,14 @@ enum WallpaperEditing {
         try check(count(42) == 1 && count(43) == 2 && count(78) == 2 && count(79) == 3 && count(79, seed: 1) == 2,
                   "Planet creation respects complexity thresholds and seed eligibility")
         for seed in [UInt64(0), UInt64.max - 1, UInt64.max] {
-            let generated = WallpaperObject.generated(for: WallpaperGeneration.planetsID, seed: seed, symmetry: 0, creationComplexity: 200)!
+            let generated = try require(WallpaperObject.generated(for: WallpaperGeneration.planetsID, seed: seed, symmetry: 0, creationComplexity: 200))
             try check(Set(generated.map(\.planetModel)).count == generated.count, "Generated planet models are unique")
         }
         var source = composition
         source.adjustments.complexity = 79
         var planets = try require(WallpaperGeneration.switching(source, to: WallpaperGeneration.planetsID, seed: 0))
         let objects = planets.objects
-        let firstModel = planets.objects![0].planetModel
+        let firstModel = try require(planets.objects?.first).planetModel
         planets.objects?[1].planetModel = firstModel
         try check(!planets.isValid, "Duplicate planet models are invalid")
         var earth = WallpaperObject(kind: .earth, center: GradientPoint(x: 0.5, y: 0.5), radius: 0.2)
@@ -242,8 +273,24 @@ enum WallpaperEditing {
             try check(WallpaperGeneration.definition(for: id)?.isBeta == false, "\(id) has completed Beta review")
         }
         try check(ids == WallpaperGeneration.generators.map(\.id), "Every catalog entry supports generation")
-        try check(Set(definitions.map(\.category)) == Set(WallpaperGeneratorCategory.allCases),
-                  "Every gallery category has generators")
+        try check(definitions.contains { $0.category == .inDevelopment }, "Development category contains generators")
+        for definition in definitions {
+            try check((definition.category == .inDevelopment) == definition.isBeta,
+                      "Beta generators appear only in the development category")
+        }
+        for id in [WallpaperGeneration.silkenCurrentID, WallpaperGeneration.chromaticWhirlID, WallpaperGeneration.luminousMistID, WallpaperGeneration.radiantCoreID, WallpaperGeneration.vaporDriftID, WallpaperGeneration.spectralFlowID, WallpaperGeneration.opticalOrbitsID, WallpaperGeneration.fluidChromeID] {
+            try check(WallpaperGeneration.definition(for: id)?.isBeta == false, "\(id) has completed Beta review")
+        }
+        try check(WallpaperGeneration.usesColorOnlyControls(WallpaperGeneration.luminousMistID),
+                  "Adaptive glow exposes palette controls only")
+        try check(WallpaperGeneration.usesColorOnlyControls(WallpaperGeneration.opticalOrbitsID),
+                  "Glass discs expose palette controls")
+        try check(WallpaperGeneration.definition(for: WallpaperGeneration.softHorizonID)?.isBeta == false,
+                  "Soft Horizon has completed Beta review")
+        for id in ["molten-reflections", "crystal-planes", "pigment-burst"] {
+            try check(!ids.contains(id) && WallpaperGeneration.pattern(for: id) != nil,
+                      "Retired generators are hidden while saved artwork remains renderable")
+        }
         for definition in definitions {
             try check(!definition.name.isEmpty, "Generator presentation is complete")
             try check(WallpaperGeneration.name(for: definition.id) == definition.name, "Catalog names are consistent")
@@ -294,7 +341,7 @@ enum WallpaperEditing {
                   "Finishing an edit updates the gallery using the final design")
 
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         let drafts = WallpaperDrafts(library: WallpaperLibrary(directory: directory))
         let savedEditor = WallpaperEditor(composition: composition, drafts: drafts)
         await savedEditor.restoreDraft()
@@ -444,8 +491,8 @@ enum WallpaperEditing {
             try check(design.gradient.stops.map(\.color) == currentColors &&
                       image.dataProvider?.data == again.dataProvider?.data &&
                       image.dataProvider?.data != gradient.dataProvider?.data &&
-                      image.dataProvider?.data != detailed.dataProvider?.data,
-                      "\(id) preserves colors, renders reproducible distinct artwork, and responds to complexity")
+                      (WallpaperGeneration.usesColorOnlyControls(id) || image.dataProvider?.data != detailed.dataProvider?.data),
+                      "\(id) preserves colors and renders reproducible distinct artwork with supported controls")
         }
         let radialFixture = ColorCompatibleGenerator(id: "test-radial", accepts: { $0 == currentColors }, generate: { seed, stops in
             GradientGenerator.vary(stops: stops, seed: seed, selection: .radial)
@@ -469,7 +516,7 @@ enum WallpaperEditing {
 
     private static func checkStopEdits() throws -> WallpaperComposition {
         var composition = WallpaperComposition(gradient: GradientGenerator.generate(seed: 9))
-        let preset = GradientPalette.starter.first { $0.id == 48 }!
+        let preset = try require(GradientPalette.starter.first { $0.id == 48 })
         composition.gradient.stops = preset.stops()
         let newStop = composition.gradient.addStop()
         try check(composition.gradient.stops[1].position == 0.5, "New stop uses largest gap")
@@ -549,6 +596,18 @@ enum WallpaperEditing {
         resetUndo.redo()
         try check(resetEditor.composition.adjustments == WallpaperAdjustments(locks: [.grain]),
                   "Redo restores the reset look")
+        let overlayEditor = WallpaperEditor(composition: composition)
+        let overlayUndo = UndoManager()
+        overlayUndo.groupsByEvent = false
+        overlayUndo.beginUndoGrouping()
+        overlayEditor.change("Change Overlay", undo: overlayUndo) { $0.adjustments.selectOverlay(.pixel) }
+        overlayUndo.endUndoGrouping()
+        let selectedPixel = overlayEditor.composition
+        try check(selectedPixel.adjustments.overlay == .pixel, "Selecting Pixel updates the composition")
+        overlayUndo.undo()
+        try check(overlayEditor.composition == composition, "Undo restores the previous overlay")
+        overlayUndo.redo()
+        try check(overlayEditor.composition == selectedPixel, "Redo restores the Pixel overlay")
         let manager = UndoManager()
         manager.groupsByEvent = false
         let editor = WallpaperEditor(composition: composition)
@@ -610,7 +669,7 @@ enum WallpaperEditing {
 
     private static func checkLibrary(_ composition: WallpaperComposition) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         let library = WallpaperLibrary(directory: directory)
         let empty = try await library.entries()
         try check(empty.isEmpty, "A new library is empty")
@@ -695,6 +754,7 @@ enum WallpaperEditing {
         try await library.saveActive(waves)
         let restoredDraft = try await library.active()
         try check(restoredDraft == waves, "Drafts save current compositions")
+        try await library.backup(to: backup)
         let oldArchive = Data(#"{"version":22}"#.utf8)
         try oldArchive.write(to: file)
         do {
@@ -716,13 +776,17 @@ enum WallpaperEditing {
             _ = try await library.delete(UUID())
             throw Failure(description: "An unsupported library version was modified")
         } catch WallpaperLibrary.LibraryError.unsupportedVersion(24) {}
-        try check(Data(contentsOf: file) == futureArchive, "A rejected save leaves the library file intact")
+        do {
+            try await library.restoreBackup(from: backup)
+            throw Failure(description: "A backup replaced a newer store")
+        } catch WallpaperLibrary.LibraryError.unsupportedVersion(24) {}
+        try check(Data(contentsOf: file) == futureArchive, "A rejected save or restore leaves the library intact")
     }
 
     @MainActor
     private static func checkDraft(_ composition: WallpaperComposition) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         let library = WallpaperLibrary(directory: directory)
         let drafts = WallpaperDrafts(library: library)
         let editor = WallpaperEditor(composition: composition, drafts: drafts)
@@ -758,7 +822,7 @@ enum WallpaperEditing {
     @MainActor
     private static func checkHistory(_ composition: WallpaperComposition) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         let library = WallpaperLibrary(directory: directory)
         let drafts = WallpaperDrafts(library: library)
         let editor = WallpaperEditor(composition: composition, drafts: drafts)
@@ -794,7 +858,7 @@ enum WallpaperEditing {
 
     private static func checkBrushAndTone(_ composition: WallpaperComposition) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         let library = WallpaperLibrary(directory: directory)
         var edited = composition
         edited.adjustments.tone = .dark
@@ -830,6 +894,21 @@ enum WallpaperEditing {
         let restoredGlass = try await library.active()
         let glassArchive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("active-wallpaper.json"))) as? [String: Any])
         try check(restoredGlass == glass && glassArchive["version"] as? Int == 23, "Glass panes and OLED tone survive reopening")
+        var pixel = composition
+        pixel.adjustments.selectOverlay(.pixel)
+        pixel.adjustments.pixelIntensity = 73
+        try await library.saveActive(pixel)
+        let restoredPixel = try await library.active()
+        try check(restoredPixel == pixel && restoredPixel?.adjustments.overlay == .pixel,
+                  "Pixel overlay and its intensity survive reopening")
+        let pixelOnScenery = try require(WallpaperGeneration.switching(pixel, to: WallpaperGeneration.natureID, seed: 201))
+        try check(pixelOnScenery.adjustments.overlay == .pixel && pixelOnScenery.adjustments.pixelIntensity == 73,
+                  "Pixel overlay survives switching to a generator without glass")
+        let glassOnScenery = try require(WallpaperGeneration.switching(glass, to: WallpaperGeneration.natureID, seed: 202))
+        try check(glassOnScenery.adjustments.overlay == .off, "An unsupported glass overlay becomes Off on switching")
+        var invalidPixel = pixel
+        invalidPixel.adjustments.pixelIntensity = 101
+        try check(!invalidPixel.isValid, "Out-of-range overlay intensities are rejected")
         var deviceDesign = composition
         deviceDesign.deviceFittings.iPhone.x = 0.2
         deviceDesign.prismStyle = .wavyLines
@@ -846,7 +925,7 @@ enum WallpaperEditing {
 
     private static func checkAurora(_ composition: WallpaperComposition) throws {
         var gradient = composition.gradient
-        gradient.stops = GradientPalette.starter.first { $0.name == "Deep Ocean" }!.stops()
+        gradient.stops = try require(GradientPalette.starter.first { $0.name == "Deep Ocean" }).stops()
         let low = try GradientRenderer.image(for: gradient, width: 120, height: 120,
                                              adjustments: WallpaperAdjustments(complexity: 0, tone: .default),
                                              generatorID: WallpaperGeneration.auroraID)
@@ -869,7 +948,7 @@ enum WallpaperEditing {
 
     private static func checkObjects(_ composition: WallpaperComposition) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         let library = WallpaperLibrary(directory: directory)
         for (number, generator) in [WallpaperGeneration.planetsID,
                                     WallpaperGeneration.earthID, WallpaperGeneration.auroraID, WallpaperGeneration.magneticFieldsID].enumerated() {
@@ -918,7 +997,7 @@ enum WallpaperEditing {
 
     private static func checkNewGeneratorFeatures(_ composition: WallpaperComposition) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         let library = WallpaperLibrary(directory: directory)
         let paper = try require(WallpaperGeneration.switching(composition, to: WallpaperGeneration.layeredPaperID, seed: 319))
         let sheets = try require(paper.objects)
@@ -969,6 +1048,17 @@ enum WallpaperEditing {
         let regenerated = try require(WallpaperGeneration.result(of: .newWallpaper, from: fields, seed: 322))
         try check(fieldArchive["version"] as? Int == 23 && restoredFields == fields && regenerated.magneticStyle == fields.magneticStyle,
                   "Magnetic styles survive saving and regeneration")
+        var radiant = try require(WallpaperGeneration.switching(composition, to: WallpaperGeneration.radiantCoreID, seed: 351))
+        radiant.radiantCenter = GradientPoint(x: 0.75, y: 0.28)
+        try await library.saveActive(radiant)
+        let restoredRadiant = try await library.active()
+        try check(restoredRadiant == radiant, "The edited star position survives saving and reopening")
+        let radiantData = try JSONEncoder().encode(radiant)
+        var legacy = try require(JSONSerialization.jsonObject(with: radiantData) as? [String: Any])
+        legacy.removeValue(forKey: "radiantCenter")
+        let restoredLegacy = try JSONDecoder().decode(WallpaperComposition.self, from: JSONSerialization.data(withJSONObject: legacy))
+        try check(restoredLegacy.radiantCenter == nil && restoredLegacy.isValid,
+                  "Existing compositions without a star position remain readable")
         let palettes = GradientPalette.starter
         try check(Set(palettes.map(\.id)).count == palettes.count && palettes.contains { $0.name == "Rainbow" && $0.colors.count >= 7 },
                   "Palette catalog has unique identifiers and a multi-color rainbow")
@@ -1008,16 +1098,16 @@ enum WallpaperEditing {
             appearances.insert(try render(planets))
         }
         try check(appearances.count == 8, "All eight selectable planet models render differently")
-        let before = planets.objects![0].center
+        let before = try require(planets.objects?.first).center
         planets.setSymmetry(80)
-        try check(planets.objects![0].center != before, "Symmetry moves planets")
+        try check(require(planets.objects?.first).center != before, "Symmetry moves planets")
         planets.adjustments.complexity = 200
         let switched = try require(WallpaperGeneration.switching(planets, to: GradientGenerator.id, seed: 9))
         try check(switched.isValid && switched.adjustments.complexity == 100,
                   "Switching from extended space detail clamps unsupported values")
 
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeTestDirectory(directory) }
         let library = WallpaperLibrary(directory: directory)
         try await library.saveActive(planets)
         let archive = try require(JSONSerialization.jsonObject(with: Data(contentsOf: directory.appending(path: "active-wallpaper.json"))) as? [String: Any])

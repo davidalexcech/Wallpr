@@ -16,8 +16,8 @@ struct RenderingBenchmark {
         print("Warm render, \(size) × \(size), median of three runs (seconds)")
         print("Generator\tCPU\tGPU\tSpeedup")
         for generator in WallpaperGeneration.definitions {
-            var composition = generator.id == GradientGenerator.id ? source :
-                WallpaperGeneration.switching(source, to: generator.id, seed: 777)!
+            guard var composition = generator.id == GradientGenerator.id ? source :
+                WallpaperGeneration.switching(source, to: generator.id, seed: 777) else { throw BenchmarkError.invalidGenerator(generator.id) }
             composition.adjustments = WallpaperAdjustments(complexity: 55, tone: .default)
             func render(_ backend: GradientRenderer.Backend, size: Int) throws {
                 _ = try GradientRenderer.image(for: composition.gradient, width: size, height: size,
@@ -26,7 +26,6 @@ struct RenderingBenchmark {
             }
             // Warm both paths and lazily loaded planet textures outside the measurement.
             try render(.cpu, size: 128)
-            try render(.gpu, size: 128)
             func measure(_ backend: GradientRenderer.Backend) throws -> Double {
                 var times: [Double] = []
                 for _ in 0..<3 {
@@ -36,10 +35,20 @@ struct RenderingBenchmark {
                 }
                 return times.sorted()[1]
             }
-            let cpu = try measure(.cpu), gpu = try measure(.gpu)
-            print("\(generator.name)\t\(String(format: "%.4f", cpu))\t\(String(format: "%.4f", gpu))\t\(String(format: "%.1f×", cpu / gpu))")
+            let cpu = try measure(.cpu)
+            guard GradientGPU.supports(generator.id) else {
+                print("\(generator.name)\t\(String(format: "%.4f", cpu))\t—\tCPU only")
+                continue
+            }
+            do {
+                try render(.gpu, size: 128)
+                let gpu = try measure(.gpu)
+                print("\(generator.name)\t\(String(format: "%.4f", cpu))\t\(String(format: "%.4f", gpu))\t\(String(format: "%.1f×", cpu / gpu))")
+            } catch GradientRenderer.RenderError.gpuUnavailable {
+                print("\(generator.name)\t\(String(format: "%.4f", cpu))\t—\tCPU only")
+            }
         }
     }
 
-    enum BenchmarkError: Error { case invalidSize }
+    enum BenchmarkError: Error { case invalidSize, invalidGenerator(String) }
 }

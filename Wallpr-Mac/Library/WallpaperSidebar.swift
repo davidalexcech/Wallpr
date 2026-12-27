@@ -18,6 +18,7 @@ struct WallpaperSidebar: View {
     @State private var sort = SortOrder.newest
     @State private var error: String?
     @State private var isLoading = true
+    @State private var revision = 0
 
     private struct Item: Identifiable {
         let id: UUID
@@ -57,6 +58,7 @@ struct WallpaperSidebar: View {
     }
 
     var body: some View {
+        let items = self.items
         VStack(spacing: 8) {
             HStack {
                 TextField("Search", text: $search).textFieldStyle(.roundedBorder)
@@ -85,13 +87,15 @@ struct WallpaperSidebar: View {
 
             if let error {
                 Text(error).font(.caption).foregroundStyle(.secondary).padding()
-                Button("Try Again") { Task { await reload() } }
+                Button("Try Again") { revision += 1 }
                 Spacer()
             } else if isLoading {
                 ProgressView().accessibilityLabel("Loading wallpapers")
                 Spacer()
             } else if items.isEmpty {
                 VStack(spacing: 8) {
+                    Image(systemName: hasFilters ? "magnifyingglass" : kind == .history ? "clock" : "square.stack")
+                        .font(.title).foregroundStyle(.secondary).accessibilityHidden(true)
                     Text(hasFilters ? "No matching wallpapers" : (kind == .history ? "No generation history yet" : "No saved wallpapers yet"))
                         .font(.caption).foregroundStyle(.secondary)
                     if hasFilters { Button("Clear Filters") { clearFilters() } }
@@ -115,12 +119,16 @@ struct WallpaperSidebar: View {
                 }.listStyle(.sidebar)
             }
         }
-        .task(id: kind == .history) { await reload() }
+        .onChange(of: kind) { _, _ in
+            isLoading = true
+            revision += 1
+        }
+        .task(id: revision) { await reload() }
         .onReceive(NotificationCenter.default.publisher(for: .wallpaperLibraryChanged)) { _ in
-            if kind == .library { Task { await reload() } }
+            if kind == .library { revision += 1 }
         }
         .onReceive(NotificationCenter.default.publisher(for: .wallpaperHistoryChanged)) { _ in
-            if kind == .history { Task { await reload() } }
+            if kind == .history { revision += 1 }
         }
     }
 
@@ -131,11 +139,24 @@ struct WallpaperSidebar: View {
     }
 
     private func reload() async {
+        if error != nil { isLoading = true }
+        error = nil
         do {
-            if kind == .history { history = try await WallpaperLibrary.shared.history() }
-            else { library = try await WallpaperLibrary.shared.entries() }
-            error = nil
-        } catch { self.error = error.localizedDescription }
+            if kind == .history {
+                let loaded = try await WallpaperLibrary.shared.history()
+                try Task.checkCancellation()
+                history = loaded
+            } else {
+                let loaded = try await WallpaperLibrary.shared.entries()
+                try Task.checkCancellation()
+                library = loaded
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+        }
         isLoading = false
     }
 }

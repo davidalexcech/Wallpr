@@ -4,10 +4,14 @@ import SwiftUI
 struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.undoManager) private var undo
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var editor = WallpaperEditor(drafts: .shared)
     @StateObject private var export = WallpaperExportSession()
     @ObservedObject private var drafts = WallpaperDrafts.shared
     @State private var previewDevice: WallpaperDevice?
+    @State private var showsCanvasPicker = false
+    @State private var showsExport = false
+    @State private var pendingExport: (@MainActor () -> Void)?
     @State private var showsSave = false
     @State private var showsSaved = false
     @State private var isSaving = false
@@ -19,19 +23,27 @@ struct ContentView: View {
     @State private var generatorSearch = ""
     @State private var collapsedSearchCategories: Set<WallpaperGeneratorCategory> = []
     @State private var expandedGeneratorCategories: Set<WallpaperGeneratorCategory> = [.colorAndForm]
-    @FocusState private var focusedGenerator: String?
+    @State private var inspectorVisible = true
     private enum SidebarTab: String, CaseIterable { case generators, history, library }
 
     var body: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    sidebarButton(.generators, label: "Generators", symbol: "square.grid.2x2")
-                    sidebarButton(.history, label: "History", symbol: "clock.arrow.circlepath")
-                    sidebarButton(.library, label: "Library", symbol: "square.stack")
-                }.padding(8)
+                StudioTabs(
+                    selection: $sidebarTab,
+                    options: [
+                        (.generators, "Generators", "square.grid.2x2"),
+                        (.history, "History", "clock.arrow.circlepath"),
+                        (.library, "Library", "square.stack"),
+                    ], showTitles: false
+                )
+                .padding(10)
                 if sidebarTab == .generators {
-                    generatorGallery
+                    GeneratorGallery(
+                        editor: editor, gallery: editor.gallery, selectedID: editor.composition.generatorID,
+                        isEditing: editor.isEditing, generatorSearch: $generatorSearch,
+                        collapsedSearchCategories: $collapsedSearchCategories,
+                        expandedGeneratorCategories: $expandedGeneratorCategories)
                 } else {
                     HStack {
                         Button(sidebarTab == .history ? "Open History…" : "Open Library…") {
@@ -53,29 +65,43 @@ struct ContentView: View {
             }
             .navigationSplitViewColumnWidth(min: 210, ideal: 270, max: 360)
         } detail: {
-            EditorCanvas(editor: editor, previewDevice: $previewDevice,
-                         exportBusy: export.isBusy, exportDevice: requestDeviceExport,
-                         exportAll: requestAllDevices, exportOriginal: requestExport)
-                .frame(minWidth: 780, minHeight: 405)
-                .navigationTitle(WallpaperGeneration.name(for: editor.composition.generatorID))
+            EditorCanvas(
+                editor: editor, previewDevice: $previewDevice,
+                inspectorVisible: inspectorVisible, isSaving: isSaving, save: requestSave
+            )
+            .frame(minWidth: 780, minHeight: 405)
+            .navigationTitle(WallpaperGeneration.name(for: editor.composition.generatorID))
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar {
             ToolbarItem {
-                Button(previewDevice == nil ? "Device Previews" : "Canvas", systemImage: previewDevice == nil ? "rectangle.on.rectangle" : "square") {
-                    previewDevice = previewDevice == nil ? .mac : nil
+                Button("Toggle Inspector", systemImage: "sidebar.right") {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { inspectorVisible.toggle() }
                 }
-                .help(previewDevice == nil ? "Preview on your devices" : "Return to the canvas")
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                .help(inspectorVisible ? "Hide inspector" : "Show inspector")
             }
             ToolbarItem {
-                Button("Export…", systemImage: "square.and.arrow.up") { previewDevice = .mac }
+                Button {
+                    showsCanvasPicker.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Label(previewDevice?.name ?? "6K Canvas", systemImage: previewDevice?.symbol ?? "square")
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                }
+                .help("Choose a canvas or device preview")
+                .popover(isPresented: $showsCanvasPicker, arrowEdge: .bottom) { canvasPicker }
+            }
+            ToolbarItem {
+                Button("Export…", systemImage: "square.and.arrow.up") { showsExport = true }
                     .keyboardShortcut("s")
                     .disabled(export.isBusy)
                     .help("Preview and export wallpapers")
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                Button(WallpaperGenerationAction.newWallpaper.title, systemImage: "arrow.clockwise") {
+                Button(WallpaperGenerationAction.newWallpaper.title, systemImage: "sparkles") {
                     editor.generate(.newWallpaper, undo: undo)
                 }
                 .keyboardShortcut("r")
@@ -102,12 +128,38 @@ struct ContentView: View {
                 .help("More wallpaper actions")
             }
         }
+        .sheet(
+            isPresented: $showsExport,
+            onDismiss: {
+                let action = pendingExport
+                pendingExport = nil
+                action?()
+            }
+        ) {
+            DeviceWorkspace(
+                editor: editor, composition: editor.composition, exportBusy: export.isBusy,
+                exportDevice: { device in closeExportThen { requestDeviceExport(device) } },
+                exportAll: { closeExportThen(requestAllDevices) },
+                exportOriginal: { closeExportThen(requestExport) },
+                editDevice: { device in
+                    showsExport = false
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { previewDevice = device }
+                },
+                editOriginal: {
+                    showsExport = false
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { previewDevice = nil }
+                }, done: { showsExport = false }
+            )
+            .frame(minWidth: 940, minHeight: 440)
+        }
         .task {
             do {
                 outdatedStores = try await WallpaperLibrary.shared.outdatedStores()
-                if outdatedStores.isEmpty { await editor.restoreDraft() }
-                else { showsDataReset = true }
+                if outdatedStores.isEmpty { await editor.restoreDraft() } else { showsDataReset = true }
+            } catch is CancellationError {
+                return
             } catch {
+                drafts.errorMessage = "Wallpr couldn’t check your saved data. \(error.localizedDescription)"
                 await editor.restoreDraft()
             }
             guard !Task.isCancelled else { return }
@@ -126,7 +178,9 @@ struct ContentView: View {
                 }
             }
         } message: {
-            Text("Some Wallpr data can’t be opened, for example because it uses a removed generator or an older format. Create new data for the affected files? Existing files will be kept as backups in Wallpr’s Application Support folder.")
+            Text(
+                "Some Wallpr data can’t be opened, for example because it uses a removed generator or an older format. Create new data for the affected files? Existing files will be kept as backups in Wallpr’s Application Support folder."
+            )
         }
         .onChange(of: editor.composition.generatorID) { _, _ in expandSelectedGeneratorCategory() }
         .onChange(of: generatorSearch) { _, _ in collapsedSearchCategories.removeAll() }
@@ -148,144 +202,79 @@ struct ContentView: View {
         } message: {
             Text("Your wallpaper is saved in Wallpr’s library on this Mac.")
         }
-        .alert("Couldn’t Save Wallpaper", isPresented: Binding(
-            get: { saveError != nil }, set: { if !$0 { saveError = nil } }
-        )) {
+        .alert(
+            "Couldn’t Save Wallpaper",
+            isPresented: Binding(
+                get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+            )
+        ) {
             Button("OK") { saveError = nil }
         } message: {
             Text(saveError ?? "")
         }
-        .alert("Couldn’t Export Wallpaper", isPresented: Binding(
-            get: { export.errorMessage != nil }, set: { if !$0 { export.errorMessage = nil } }
-        )) {
+        .alert(
+            "Couldn’t Export Wallpaper",
+            isPresented: Binding(
+                get: { export.errorMessage != nil }, set: { if !$0 { export.errorMessage = nil } }
+            )
+        ) {
             Button("OK") { export.errorMessage = nil }
         } message: {
             Text(export.errorMessage ?? "")
         }
-        .alert("Wallpaper Autosave", isPresented: Binding(
-            get: { drafts.errorMessage != nil }, set: { if !$0 { drafts.errorMessage = nil } }
-        )) {
+        .alert(
+            "Wallpaper Autosave",
+            isPresented: Binding(
+                get: { drafts.errorMessage != nil }, set: { if !$0 { drafts.errorMessage = nil } }
+            )
+        ) {
             Button("OK") { drafts.errorMessage = nil }
         } message: {
             Text(drafts.errorMessage ?? "")
         }
     }
 
-    private func sidebarButton(_ tab: SidebarTab, label: String, symbol: String) -> some View {
-        Button { withAnimation(.easeInOut(duration: 0.18)) { sidebarTab = tab } } label: {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .foregroundStyle(sidebarTab == tab ? Color.accentColor : Color.primary)
-                .background(sidebarTab == tab ? Color.accentColor.opacity(0.16) : .clear, in: Capsule())
-                .contentShape(Capsule())
-        }.buttonStyle(.plain).wallprGlass().help(label).accessibilityLabel(label)
-         .accessibilityAddTraits(sidebarTab == tab ? .isSelected : [])
-    }
-
-    private var generatorGallery: some View {
-        let query = generatorSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = WallpaperGeneration.definitions.filter {
-            query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
-            $0.category.rawValue.localizedCaseInsensitiveContains(query)
-        }
-        return VStack(spacing: 0) {
-        TextField("Search generators", text: $generatorSearch)
-            .textFieldStyle(.roundedBorder)
-            .accessibilityLabel("Search generators")
-            .padding(.horizontal, 10).padding(.top, 8)
-        if matching.isEmpty {
-            ContentUnavailableView.search(text: generatorSearch)
-        } else {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Generators").font(.headline)
-                    Text("New Wallpaper refreshes the gallery")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 2).padding(.bottom, 2)
-
-                ForEach(WallpaperGeneratorCategory.allCases) { category in
-                    let items = matching.filter { $0.category == category }
-                    if !items.isEmpty {
-                    let expanded = query.isEmpty ? expandedGeneratorCategories.contains(category) : !collapsedSearchCategories.contains(category)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Button {
-                            if query.isEmpty {
-                                if expanded { expandedGeneratorCategories.remove(category) }
-                                else { expandedGeneratorCategories.insert(category) }
-                            } else {
-                                if expanded { collapsedSearchCategories.insert(category) }
-                                else { collapsedSearchCategories.remove(category) }
-                            }
-                        } label: {
-                            HStack {
-                                Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                Text(category.rawValue).font(.subheadline.weight(.semibold))
-                                Spacer(minLength: 4)
-                                Text("\(items.count)").font(.caption).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                        if expanded {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 10) {
-                            ForEach(items, id: \.id) { generator in generatorCard(generator) }
-                        }
-                        .padding(.top, 8)
-                        }
-                    }
-                    }
-                }
+    private var canvasPicker: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Choose Canvas", systemImage: "rectangle.on.rectangle").font(.headline)
+            LazyVGrid(columns: [GridItem(.fixed(135)), GridItem(.fixed(135))], spacing: 10) {
+                canvasChoice(nil)
+                ForEach(WallpaperDevice.allCases) { canvasChoice($0) }
             }
-            .padding(.horizontal, 10).padding(.vertical, 12)
         }
-        .accessibilityLabel("Generator gallery")
-        }
-        }
+        .padding(14)
     }
 
-    private func generatorCard(_ generator: WallpaperGeneratorDefinition) -> some View {
-        let selected = editor.composition.generatorID == generator.id
+    private func canvasChoice(_ device: WallpaperDevice?) -> some View {
+        let selected = previewDevice == device
         return Button {
-            editor.selectGalleryGenerator(to: generator.id, undo: undo)
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { previewDevice = device }
+            showsCanvasPicker = false
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                if let candidate = editor.gallery[generator.id] {
-                    GradientPreview(composition: candidate, isEditing: false, isThumbnail: true)
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
-                        .accessibilityHidden(true)
-                } else {
-                    RoundedRectangle(cornerRadius: 7).fill(.quaternary).aspectRatio(1, contentMode: .fit)
-                }
-                HStack(spacing: 3) {
-                    Text(generator.name).lineLimit(1).minimumScaleFactor(0.82)
-                    if generator.isBeta { Text("Beta").font(.caption2).foregroundStyle(.secondary) }
-                }
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 5) {
+                Group {
+                    if let device {
+                        DeviceShowcase(
+                            device: device, composition: editor.composition.fitted(for: device),
+                            isEditing: editor.isEditing, isThumbnail: true)
+                    } else {
+                        GradientPreview(composition: editor.composition, isEditing: editor.isEditing, isThumbnail: true)
+                            .aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 5))
+                            .padding(8)
+                    }
+                }.frame(height: 76)
+                Label(device?.name ?? "6K Square", systemImage: device?.symbol ?? "square")
+                    .font(.caption).lineLimit(1)
             }
-            .padding(5)
-            .background(selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.035),
-                        in: RoundedRectangle(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(selected || focusedGenerator == generator.id ? Color.accentColor : Color.clear,
-                                  lineWidth: selected ? 2 : 1)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .buttonStyle(.plain)
-        .focused($focusedGenerator, equals: generator.id)
-        .disabled(editor.gallery[generator.id] == nil || editor.isEditing)
-        .help(selected ? "Current generator: \(generator.name)" : "Open \(generator.name)")
-        .accessibilityLabel(generator.name)
-        .accessibilityValue(selected ? "Selected" : "")
-        .accessibilityAddTraits(selected ? .isSelected : [])
+            .frame(maxWidth: .infinity).padding(7)
+            .background(
+                selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 1))
+        }.buttonStyle(WallpaperCardButtonStyle())
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func expandSelectedGeneratorCategory() {
@@ -295,7 +284,7 @@ struct ContentView: View {
     }
 
     private func generationAction(_ action: WallpaperGenerationAction) -> some View {
-        Button(action.title) { editor.generate(action, undo: undo) }
+        Button(action.title, systemImage: action.symbol) { editor.generate(action, undo: undo) }
     }
 
     private func requestExport() {
@@ -307,10 +296,17 @@ struct ContentView: View {
         }
     }
 
+    private func closeExportThen(_ action: @escaping @MainActor () -> Void) {
+        pendingExport = action
+        showsExport = false
+    }
+
     private func requestDeviceExport(_ device: WallpaperDevice) {
         let composition = editor.composition.fitted(for: device)
-        export.chooseFile(for: composition, from: NSApp.keyWindow, fixedSize: device.exportSize,
-                          name: "Wallpr - \(device.exportName)") { _, format in
+        export.chooseFile(
+            for: composition, from: NSApp.keyWindow, fixedSize: device.exportSize,
+            shapeViewport: device.size, name: "Wallpr - \(device.exportName)"
+        ) { _, format in
             editor.change("Set Export Format", undo: undo) { $0.exportFormat = format }
         }
     }
@@ -321,8 +317,9 @@ struct ContentView: View {
 
     private func requestSave() {
         let name = WallpaperGeneration.name(for: editor.composition.generatorID)
-        savedName = editor.composition.generatorID == GradientGenerator.id ?
-            "\(editor.composition.gradient.geometry.shape.rawValue.capitalized) \(name)" : name
+        savedName =
+            editor.composition.generatorID == GradientGenerator.id
+            ? "\(editor.composition.gradient.geometry.shape.rawValue.capitalized) \(name)" : name
         showsSave = true
     }
 
@@ -340,16 +337,6 @@ struct ContentView: View {
             } catch {
                 saveError = error.localizedDescription
             }
-        }
-    }
-}
-
-extension View {
-    @ViewBuilder func wallprGlass() -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffect(.regular.interactive(), in: .capsule)
-        } else {
-            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
         }
     }
 }

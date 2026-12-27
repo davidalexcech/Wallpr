@@ -54,8 +54,10 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
     var natureOptions: NatureOptions?
     var starfieldStyle: StarfieldStyle?
     var deviceFittings = DeviceFittings()
+    var deviceLooks: DeviceLooks?
     var brushStrokes: [BrushStroke]
     var objects: [WallpaperObject]?
+    var radiantCenter: GradientPoint?
 
     init(gradient: GradientWallpaper, shapeSelection: GradientShapeSelection = .random,
          framing: ArtworkTransform = ArtworkTransform(), adjustments: WallpaperAdjustments = WallpaperAdjustments(),
@@ -93,13 +95,24 @@ struct WallpaperComposition: Codable, Equatable, Sendable {
     }
 
     var isValid: Bool {
-        !generatorID.isEmpty && exportSize.isValid && gradient.isValid && framing.isValid && brushStrokes.count <= 24 &&
-        brushStrokes.allSatisfy(\.isValid) && Set(brushStrokes.map(\.id)).count == brushStrokes.count &&
-        (objects == nil || (objects!.count <= 24 && objects!.allSatisfy(\.isValid) &&
-         Set(objects!.map(\.id)).count == objects!.count &&
-         Set(objects!.filter { $0.kind == .planet || $0.kind == .earth }.map { $0.kind == .earth ? PlanetModel.earth : $0.planetModel }).count == objects!.filter { $0.kind == .planet || $0.kind == .earth }.count)) && WallpaperAdjustment.allCases.allSatisfy {
-            ($0 == .complexity && WallpaperGeneration.isSpace(generatorID) ? 0...200 : $0.range).contains(adjustments[$0])
-        } && deviceFittings.isValid && (0...80).contains(adjustments.glassPanes) && (shapeSelection.shape == nil || shapeSelection.shape == gradient.geometry.shape)
+        guard !generatorID.isEmpty, exportSize.isValid, gradient.isValid, framing.isValid,
+              radiantCenter?.isValid != false, brushStrokes.count <= 24, brushStrokes.allSatisfy(\.isValid),
+              Set(brushStrokes.map(\.id)).count == brushStrokes.count,
+              deviceFittings.isValid, deviceLooks?.isValid != false,
+              adjustments.isValid(for: generatorID),
+              shapeSelection.shape == nil || shapeSelection.shape == gradient.geometry.shape else { return false }
+        if let objects {
+            guard objects.count <= 24 else { return false }
+            var ids = Set<UUID>()
+            var models = Set<PlanetModel>()
+            for object in objects {
+                guard object.isValid, ids.insert(object.id).inserted else { return false }
+                if object.kind == .planet || object.kind == .earth {
+                    guard models.insert(object.kind == .earth ? .earth : object.planetModel).inserted else { return false }
+                }
+            }
+        }
+        return true
     }
 
     mutating func setSymmetry(_ value: Double) {
@@ -280,24 +293,91 @@ struct DeviceFittings: Codable, Equatable, Sendable {
     var mac = ArtworkTransform()
     var iPhone = ArtworkTransform()
     var iPad = ArtworkTransform()
+    var iPadLandscape: ArtworkTransform?
 
     subscript(device: WallpaperDevice) -> ArtworkTransform {
         get {
             switch device {
             case .mac: mac
             case .iPhone: iPhone
-            case .iPadPortrait, .iPadLandscape: iPad
+            case .iPadPortrait: iPad
+            case .iPadLandscape: iPadLandscape ?? iPad
             }
         }
         set {
             switch device {
             case .mac: mac = newValue
             case .iPhone: iPhone = newValue
-            case .iPadPortrait, .iPadLandscape: iPad = newValue
+            case .iPadPortrait: iPad = newValue
+            case .iPadLandscape: iPadLandscape = newValue
             }
         }
     }
-    var isValid: Bool { mac.isValid && iPhone.isValid && iPad.isValid }
+    var isValid: Bool { mac.isValid && iPhone.isValid && iPad.isValid && (iPadLandscape?.isValid ?? true) }
+}
+
+/// Each value inherits the shared look until explicitly changed for a viewport.
+struct DeviceLook: Codable, Equatable, Sendable {
+    var saturation: Double?
+    var grain: Double?
+    var complexity: Double?
+    var blur: Double?
+    var symmetry: Double?
+
+    subscript(_ adjustment: WallpaperAdjustment) -> Double? {
+        get {
+            switch adjustment {
+            case .saturation: saturation
+            case .grain: grain
+            case .complexity: complexity
+            case .blur: blur
+            case .symmetry: symmetry
+            }
+        }
+        set {
+            switch adjustment {
+            case .saturation: saturation = newValue
+            case .grain: grain = newValue
+            case .complexity: complexity = newValue
+            case .blur: blur = newValue
+            case .symmetry: symmetry = newValue
+            }
+        }
+    }
+    var isValid: Bool {
+        WallpaperAdjustment.allCases.allSatisfy { key in
+            guard let value = self[key] else { return true }
+            return (key == .complexity ? 0...200 : key.range).contains(value)
+        }
+    }
+    var isEmpty: Bool { WallpaperAdjustment.allCases.allSatisfy { self[$0] == nil } }
+}
+
+struct DeviceLooks: Codable, Equatable, Sendable {
+    var mac: DeviceLook?
+    var iPhone: DeviceLook?
+    var iPadPortrait: DeviceLook?
+    var iPadLandscape: DeviceLook?
+
+    subscript(_ device: WallpaperDevice) -> DeviceLook? {
+        get {
+            switch device {
+            case .mac: mac
+            case .iPhone: iPhone
+            case .iPadPortrait: iPadPortrait
+            case .iPadLandscape: iPadLandscape
+            }
+        }
+        set {
+            switch device {
+            case .mac: mac = newValue
+            case .iPhone: iPhone = newValue
+            case .iPadPortrait: iPadPortrait = newValue
+            case .iPadLandscape: iPadLandscape = newValue
+            }
+        }
+    }
+    var isValid: Bool { [mac, iPhone, iPadPortrait, iPadLandscape].allSatisfy { $0?.isValid ?? true } }
 }
 
 extension WallpaperComposition {
@@ -313,6 +393,14 @@ extension WallpaperComposition {
         if rotation > 180 { rotation -= 360 }
         if rotation < -180 { rotation += 360 }
         result.framing.rotation = rotation
+        if let look = deviceLooks?[device] {
+            for key in WallpaperAdjustment.allCases {
+                guard let value = look[key] else { continue }
+                let effective = key == .complexity && !WallpaperGeneration.isSpace(generatorID) ? min(value, 100) : value
+                if key == .symmetry { result.setSymmetry(effective) }
+                else { result.adjustments[key] = effective }
+            }
+        }
         return result
     }
 }
@@ -343,6 +431,18 @@ enum WallpaperTone: String, CaseIterable, Codable, Sendable {
     }
 }
 
+enum WallpaperOverlay: String, CaseIterable, Codable, Sendable {
+    case off, glassPanes, pixel
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .glassPanes: "Glass Panes"
+        case .pixel: "Pixel"
+        }
+    }
+}
+
 struct WallpaperAdjustments: Codable, Equatable, Sendable {
     var saturation = 0.0
     var grain = 0.0
@@ -353,6 +453,19 @@ struct WallpaperAdjustments: Codable, Equatable, Sendable {
     var symmetry = 0.0
     var tone: WallpaperTone = .default
     var glassPanes: Double = 0
+    // Optional keys preserve compatibility with previously saved compositions.
+    var overlaySelection: WallpaperOverlay?
+    var pixelIntensity: Double?
+
+    var overlay: WallpaperOverlay {
+        overlaySelection ?? (glassPanes >= 1 ? .glassPanes : .off)
+    }
+
+    mutating func selectOverlay(_ selection: WallpaperOverlay) {
+        overlaySelection = selection
+        if selection == .glassPanes && glassPanes < 1 { glassPanes = 20 }
+        if selection == .pixel && pixelIntensity == nil { pixelIntensity = 45 }
+    }
 
     init(saturation: Double = 0, grain: Double = 0,
          locks: Set<WallpaperAdjustment> = [], complexity: Double = 0, blur: Double = 0, symmetry: Double = 0, tone: WallpaperTone = .default) {
@@ -365,6 +478,14 @@ struct WallpaperAdjustments: Codable, Equatable, Sendable {
         self.tone = tone
     }
 
+
+    func isValid(for generatorID: String) -> Bool {
+        guard (0...80).contains(glassPanes), (0...100).contains(pixelIntensity ?? 0) else { return false }
+        return WallpaperAdjustment.allCases.allSatisfy { key in
+            let range = key == .complexity && WallpaperGeneration.isSpace(generatorID) ? 0...200 : key.range
+            return range.contains(self[key])
+        }
+    }
 
     mutating func resetValues() {
         let defaults = WallpaperAdjustments()

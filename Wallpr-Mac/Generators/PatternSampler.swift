@@ -11,6 +11,12 @@ struct PatternContext {
     let wallpaper: GradientWallpaper
     let phase: Double
     let variation: SIMD4<Double>
+    let marbleVortices: [SIMD4<Double>]
+    let shapeCrop: SIMD4<Double>
+    let glowParameters: AdaptiveGlowPattern.Parameters
+    let spectralParameters: SpectralFlowPattern.Parameters
+    let flareRotation: SIMD2<Double>
+    let radiantCenter: GradientPoint
     let complexity: Double
     let symmetry: Double
     let stepX: Double
@@ -60,4 +66,4 @@ struct PatternSample {
     var color: SIMD3<Double>? = nil
 }
 
-typealias PatternSampler = (PatternInput, PatternContext) -> PatternSample
+typealias PatternSampler = @Sendable (PatternInput, PatternContext) -> PatternSample

@@ -1,0 +1,39 @@
+# Generator implementation notes
+
+[Code guide](ARCHITECTURE.md) · [Extending generators](ARCHITECTURE.md#extending-generators)
+
+See the [generator guide](GENERATORS.md) for rendered examples, slider behavior, editable layers and supported overlays.
+
+## Adaptive designs
+
+Luminous Mist adapts its soft glow to the output aspect and exposes palette controls rather than the ordinary Look sliders; the shared optional overlay remains available. The square canvas has a fully symmetric glow. Tablet proportions have a symmetric glow closer to the two shorter sides, with wider margins along the longer sides. On Mac and phone proportions, the entire field shifts down to leave a dark camera area, preserving its own symmetric falloff instead of applying a separate mask. Square device exports retain the target screen aspect for adaptive shapes while rendering the full square, so the centered device crop matches its preview. Batch export writes separate iPad portrait and landscape files, since a single square cannot match both orientation-specific compositions. Radiant Core uses a symmetric square palette-colored halo centered on an editable four-point light aligned with its diagonals. The seed rotates the whole structure independently of artwork rotation; Symmetry brings that rotation toward alignment without moving the chosen center. Complexity sharpens square transitions, emphasizes diagonals and changes beam width. Experimental generators are grouped in In Development while their stable IDs remain unchanged.
+
+Optical Orbits is a color-only design with three layered glass discs on a flat palette-colored field. Screen aspect determines the disc size and changes their overlap from horizontal to vertical on portrait screens. It shares the adaptive shape viewport used by device previews and square exports. The CPU and Metal samplers use matching antialiased edges and lighting; keep both implementations and crop parity tests in sync. The optional shared overlay remains available.
+
+Soft Horizon is a smooth, palette-driven field with broad, gently bending contours and multiple diffuse haze fields. Complexity adjusts the waves subtly and Symmetry balances the whole field without a hard seam. Its coordinates use the target shape viewport so the same device composition appears in previews and square device exports. Keep the CPU and Metal implementations synchronized. Retired generators are excluded from browsing and generation, while their samplers remain available to render saved documents.
+
+## Procedural surfaces
+
+Chromatic Whirl uses a seeded, locally rotating flow field to produce palette-driven reflective liquid; its CPU and Metal paths share the same geometry. Silken Current renders independently lit, overlapping folds using the editable palette; complexity changes their spacing, symmetry balances their curves without mirroring pixels, and Metal has a matching CPU fallback. Cosmic Veil uses a seeded, locally rotating pigment field with a Metal implementation and a CPU fallback. Symmetry balances paired vortex positions and circulation without mirroring pixels; the negative space varies with the seed. Complexity controls material detail, symmetry changes the field, and the shared renderer applies color, blur and grain.
+
+Vapor Drift is a palette-driven cloud field. Seeded, vertically stretched noise and domain distortion create layered wisps; Complexity adjusts their fine structure, and Symmetry balances opposing fields without simply mirroring a half-image. The texture contribution fades into the dark background and a smooth range compression avoids clipped transitions. CPU and Metal use the same integer hash and sampler.
+
+Spectral Flow creates glass-like ripples over a palette-driven gradient. A seeded orientation, local eddies and flow phases are prepared once per render; the same warped coordinates drive both the refraction and the underlying color. Complexity changes ripple density and fine detail, while Symmetry balances the flow without mirroring half of the image. The shared renderer handles palettes and Look effects. Keep CPU and Metal parameters synchronized, and retain representative dark/OLED palette and backend-parity checks when changing either generator.
+
+Fluid Chrome is a reflective fluid surface. Seeded eddies warp a continuous field used for its palette colors, dark folds and sharp highlights, so those features follow the same geometry. Complexity changes fine surface detail and reflection density; Symmetry balances the seeded orientation and deformation. CPU and Metal use the same prepared flow parameters and formulas.
+
+## Natural scenery
+
+Natural Scenery is an experimental procedural illustration generator with mountain, desert, coast, waterfall, Yosemite River, Big Sur Sea Arches and Golden Foothills presets. Its scene and feature settings are saved with the composition; random mode chooses a coherent preset deterministically from the generation seed.
+
+Fixed presets and feature settings are retained on regeneration. Sunrise, day, sunset and night are saved as scene settings and control the sky, celestial light, clouds and ambient terrain color; documents without a time of day default to day. Random scene regeneration and preset changes retain time of day and style.
+
+The optional `NatureOptions.style` defaults to Oil Painting for older compositions. Oil Painting adds brush marks. Photorealistic reshapes rock silhouettes and groves, shades snow and vegetation by relief, and approximates reflections of forest, cliffs and sky with wave distortion. These are procedural approximations without ray tracing. Simple uses smoother silhouettes, fewer material layers and broader areas of color. Metal reads the style index from metadata slot 19 in `NatureStyle.allCases` order. The sun rises on the right, reaches a higher position during the day, and sets on the left; maximum symmetry mirrors the complete scene. Symmetry pairs terrain and cloud noise before computing silhouettes, blends opposite tree cell parameters and cliff profiles, and adjusts the reach of opposing headlands. Both sides evolve without folding the canvas. The light source and waterfall move toward the center independently so each remains a single feature.
+
+Mountain silhouettes use seeded multi-scale ridges with elevation-dependent snow, granite domes, forest and directional light. The coast has overlapping headlands, a marine horizon, shoals and breaking surf. Yosemite River adds steep granite walls and a winding channel, Big Sur adds wave-cut arches, and Golden Foothills uses rolling grassland and low groves. These are fictional landscapes inspired by California. Metal slot 17 follows NatureScene.allCases order. Saved compositions use scene names and retain the resolved preset, though procedural detail may change between renderer versions.
+
+The waterfall has a cliff, falling water, mist and pool; foreground trees sample neighboring cells to avoid cutting branches at cell edges. Pigment marks use artwork-space coordinates and remain stable across output sizes. CPU and Metal implementations share the same scene semantics; if the Metal implementation cannot load, rendering falls back to CPU. `NatureCompute.metal.txt` is compiled together with the shared Metal renderer, and its absence or compilation failure must not disable Metal for other generators.
+
+## Space objects
+
+Planet creation uses the current Complexity setting: a second body appears at 43 and a third is possible at 79 for eligible seeds. Each planet model can appear only once; later Complexity changes do not replace edited objects. Generated planet diameters preserve the ordering of real diameters with a visibility floor; subsequent manual resizing remains unrestricted. The Moon is an editable body and Earth from Orbit has a Moon toggle. The starfield style is stored with the composition and defaults to Starfield for older saved documents.

@@ -30,7 +30,10 @@ final class WallpaperDrafts: ObservableObject {
         writer = Task {
             // Coalesce rapid edits while keeping writes to the draft in order.
             while pending != nil {
-                try? await Task.sleep(for: .milliseconds(150))
+                do { try await Task.sleep(for: .milliseconds(150)) }
+                catch is CancellationError {
+                    // A canceled delay must still flush the last pending edit.
+                } catch { errorMessage = error.localizedDescription }
                 guard let draft = pending else { break }
                 pending = nil
                 do {

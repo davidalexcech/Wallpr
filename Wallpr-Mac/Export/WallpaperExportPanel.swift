@@ -10,16 +10,18 @@ final class WallpaperExportSession: ObservableObject {
     @Published private(set) var isExporting = false
     @Published private(set) var isCancelling = false
     @Published private(set) var exportedURL: URL?
+    @Published private(set) var batchCanceled = false
     @Published var errorMessage: String?
 
     private var worker: Task<Void, Error>?
 
     func chooseFile(for composition: WallpaperComposition, from window: NSWindow?,
-                    fixedSize: WallpaperSize? = nil, name: String = "Wallpr Wallpaper",
+                    fixedSize: WallpaperSize? = nil, shapeViewport: WallpaperSize? = nil,
+                    name: String = "Wallpr Wallpaper",
                     remember: @escaping (WallpaperSize, WallpaperFormat) -> Void) {
         guard !isBusy else { return }
         isBusy = true
-        exportedURL = nil
+        dismissResult()
         let panel = NSSavePanel()
         let options = ExportPanelOptions(size: fixedSize ?? composition.exportSize, format: composition.exportFormat, fixed: fixedSize != nil)
         panel.title = "Export Wallpaper"
@@ -44,12 +46,15 @@ final class WallpaperExportSession: ObservableObject {
                 errorMessage = "Wallpr couldn’t confirm the destination. Try choosing the file again."
                 return
             }
-            let request = WallpaperExportRequest(composition: composition, size: size, format: options.format)
+            let request = WallpaperExportRequest(composition: composition, size: size, format: options.format,
+                                                 shapeViewport: shapeViewport)
             do {
                 // Capture the approved destination before handing work to the background task.
                 let destination = try WallpaperExportDestination(url: url)
                 remember(size, options.format)
-                start(request, destination: destination)
+                start(at: url, batch: false) {
+                    try WallpaperExporter.write(request, to: destination)
+                }
             } catch {
                 url.stopAccessingSecurityScopedResource()
                 isBusy = false
@@ -67,7 +72,7 @@ final class WallpaperExportSession: ObservableObject {
     func chooseDeviceFolder(for composition: WallpaperComposition, from window: NSWindow?) {
         guard !isBusy else { return }
         isBusy = true
-        exportedURL = nil
+        dismissResult()
         let panel = NSOpenPanel()
         panel.title = "Export All Device Wallpapers"
         panel.prompt = "Export Here"
@@ -75,39 +80,10 @@ final class WallpaperExportSession: ObservableObject {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        let plans = DeviceExportPlan.all(for: composition)
         let completion: (NSApplication.ModalResponse) -> Void = { [self, panel] response in
             guard response == .OK, let folder = panel.url else { isBusy = false; return }
-            isExporting = true
-            AccessibilityNotification.Announcement("Exporting device wallpapers.").post()
-            let worker = Task.detached(priority: .userInitiated) {
-                defer { folder.stopAccessingSecurityScopedResource() }
-                let suffix = plans[0].request.format.contentType.preferredFilenameExtension ?? plans[0].request.format.rawValue
-                var number = 1
-                var destinations: [URL] = []
-                repeat {
-                    let extra = number == 1 ? "" : " \(number)"
-                    destinations = plans.map { folder.appendingPathComponent("Wallpr - \($0.device.exportName)\(extra).\(suffix)") }
-                    number += 1
-                } while destinations.contains { FileManager.default.fileExists(atPath: $0.path) }
-                for (plan, url) in zip(plans, destinations) {
-                    try Task.checkCancellation()
-                    try WallpaperExporter.write(plan.request, to: WallpaperExportDestination(newURL: url))
-                }
-            }
-            self.worker = worker
-            Task {
-                defer { self.worker = nil; isBusy = false; isExporting = false; isCancelling = false }
-                do {
-                    try await worker.value
-                    exportedURL = folder
-                    AccessibilityNotification.Announcement("Device wallpapers exported.").post()
-                } catch is CancellationError {
-                    AccessibilityNotification.Announcement("Export canceled. Completed files remain in the chosen folder.").post()
-                    errorMessage = "Export canceled. Any files already completed remain in the chosen folder."
-                } catch {
-                    errorMessage = "Some files may already be in the chosen folder. \(error.localizedDescription)"
-                }
+            start(at: folder, batch: true) {
+                try WallpaperExporter.writeDevices(for: composition, in: folder)
             }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: completion) }
@@ -120,15 +96,17 @@ final class WallpaperExportSession: ObservableObject {
         worker.cancel()
     }
 
-    func dismissResult() { exportedURL = nil }
+    func dismissResult() {
+        exportedURL = nil
+        batchCanceled = false
+    }
 
-    private func start(_ request: WallpaperExportRequest, destination: WallpaperExportDestination) {
-        let url = destination.url
+    private func start(at url: URL, batch: Bool, write: @escaping @Sendable () throws -> Void) {
         isExporting = true
-        AccessibilityNotification.Announcement("Exporting wallpaper.").post()
+        AccessibilityNotification.Announcement(batch ? "Exporting device wallpapers." : "Exporting wallpaper.").post()
         let worker = Task.detached(priority: .userInitiated) {
             defer { url.stopAccessingSecurityScopedResource() }
-            try WallpaperExporter.write(request, to: destination)
+            try write()
         }
         self.worker = worker
         Task {
@@ -141,11 +119,17 @@ final class WallpaperExportSession: ObservableObject {
             do {
                 try await worker.value
                 exportedURL = url
-                AccessibilityNotification.Announcement("Wallpaper exported.").post()
+                AccessibilityNotification.Announcement(batch ? "Device wallpapers exported." : "Wallpaper exported.").post()
             } catch is CancellationError {
-                AccessibilityNotification.Announcement("Export canceled.").post()
+                if batch {
+                    batchCanceled = true
+                    exportedURL = url
+                }
+                AccessibilityNotification.Announcement(batch
+                    ? "Export canceled. Completed files remain in the chosen folder." : "Export canceled.").post()
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = batch ? "Some files may already be in the chosen folder. \(error.localizedDescription)"
+                                     : error.localizedDescription
             }
         }
     }
@@ -270,14 +254,20 @@ struct WallpaperExportStatus: View {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
                 Text(session.isCancelling ? "Cancelling export…" : "Exporting wallpaper…")
                 Spacer()
-                Button("Cancel", action: session.cancel).disabled(session.isCancelling)
+                Button("Cancel", action: session.cancel)
+                    .keyboardShortcut(".", modifiers: .command)
+                    .disabled(session.isCancelling)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(.bar)
         } else if let url = session.exportedURL {
             HStack(spacing: 8) {
-                Label("Export complete", systemImage: "checkmark.circle")
+                if session.batchCanceled {
+                    Label("Export canceled. Completed files were kept.", systemImage: "stop.circle")
+                } else {
+                    Label("Export complete", systemImage: "checkmark.circle")
+                }
                 Spacer()
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 Button("Dismiss", systemImage: "xmark", action: session.dismissResult)

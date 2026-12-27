@@ -1,3 +1,5 @@
+import CoreGraphics
+
 enum GradientShape: String, CaseIterable, Codable, Sendable {
     case linear
     case radial
@@ -91,10 +93,32 @@ struct GradientColor: Codable, Equatable, Sendable {
         self.blue = blue
     }
 
+    // Stored components, ramp interpolation and exported profiles are all sRGB.
+    // Convert wide-gamut input before clipping, never reinterpret P3 components.
+    init?(converting color: CGColor) {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let rgb = color.converted(to: space, intent: .relativeColorimetric, options: nil),
+              let channels = rgb.components, channels.count >= 3 else { return nil }
+        self.init(red: (0...1).clamping(channels[0]), green: (0...1).clamping(channels[1]),
+                  blue: (0...1).clamping(channels[2]))
+        guard isValid else { return nil }
+    }
+
     init(hex: UInt32) {
         red = Double((hex >> 16) & 0xFF) / 255
         green = Double((hex >> 8) & 0xFF) / 255
         blue = Double(hex & 0xFF) / 255
+    }
+
+    var hexString: String {
+        let digits = Array("0123456789ABCDEF")
+        var result = "#"
+        for channel in [red, green, blue] {
+            let byte = Int(((0...1).clamping(channel) * 255).rounded())
+            result.append(digits[byte >> 4])
+            result.append(digits[byte & 15])
+        }
+        return result
     }
 
     var isValid: Bool { [red, green, blue].allSatisfy { (0...1).contains($0) } }

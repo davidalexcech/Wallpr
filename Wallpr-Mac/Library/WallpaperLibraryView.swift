@@ -13,12 +13,12 @@ struct WallpaperLibraryView: View {
         case radial = "Radial"
         case angular = "Angular"
     }
-    var embedded = false
     let onOpen: (WallpaperComposition) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [SavedWallpaper]?
     @State private var selected: SavedWallpaper.ID?
+    @State private var revision = 0
     @State private var loadError: String?
     @State private var search = ""
     @State private var sortOrder: SortOrder = .newest
@@ -30,10 +30,6 @@ struct WallpaperLibraryView: View {
     @State private var operationError: String?
     @State private var isWorking = false
     @State private var restoreURL: URL?
-
-    private var selectedEntry: SavedWallpaper? {
-        filteredEntries.first { $0.id == selected }
-    }
 
     private var filteredEntries: [SavedWallpaper] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,11 +54,18 @@ struct WallpaperLibraryView: View {
     }
 
     var body: some View {
+        let filteredEntries = self.filteredEntries
+        let selectedEntry = filteredEntries.first { $0.id == selected }
         VStack(spacing: 0) {
             Group {
                 if let loadError {
-                    ContentUnavailableView("Couldn’t Open Library", systemImage: "exclamationmark.triangle",
-                                           description: Text(loadError))
+                    ContentUnavailableView {
+                        Label("Couldn’t Open Library", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(loadError)
+                    } actions: {
+                        Button("Try Again", systemImage: "arrow.clockwise") { revision += 1 }
+                    }
                 } else if let entries {
                     if entries.isEmpty {
                         ContentUnavailableView("No Saved Wallpapers", systemImage: "square.stack",
@@ -147,7 +150,7 @@ struct WallpaperLibraryView: View {
                     Button("Save Backup…") { backup() }
                     Button("Restore Backup…") { chooseBackup() }
                 }
-                Button("Close") { dismiss() }.opacity(embedded ? 0 : 1).disabled(embedded)
+                Button("Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Rename…") {
                     if let selectedEntry {
@@ -166,7 +169,7 @@ struct WallpaperLibraryView: View {
                 Button("Open") {
                     if let selectedEntry {
                         onOpen(selectedEntry.composition)
-                        if !embedded { dismiss() }
+                        dismiss()
                     }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -175,9 +178,9 @@ struct WallpaperLibraryView: View {
             .padding(14)
         }
         .frame(minWidth: 740, minHeight: 380)
-        .task { await reload() }
+        .task(id: revision) { await reload() }
         .onReceive(NotificationCenter.default.publisher(for: .wallpaperLibraryChanged)) { _ in
-            Task { await reload() }
+            revision += 1
         }
         .accessibilityLabel("Wallpaper Library")
         .alert("Rename Wallpaper", isPresented: Binding(
@@ -247,10 +250,16 @@ struct WallpaperLibraryView: View {
     }
 
     private func reload() async {
+        loadError = nil
         do {
-            entries = try await WallpaperLibrary.shared.entries()
-            loadError = nil
+            let loaded = try await WallpaperLibrary.shared.entries()
+            try Task.checkCancellation()
+            entries = loaded
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
+            entries = nil
             loadError = error.localizedDescription
         }
     }

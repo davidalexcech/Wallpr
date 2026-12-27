@@ -1,12 +1,12 @@
 import SwiftUI
 
 struct WallpaperHistoryView: View {
-    var embedded = false
     let onOpen: (WallpaperComposition) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [HistoryWallpaper]?
     @State private var selected: HistoryWallpaper.ID?
+    @State private var revision = 0
     @State private var loadError: String?
     @State private var search = ""
     @State private var generator = ""
@@ -29,16 +29,19 @@ struct WallpaperHistoryView: View {
         }
     }
 
-    private var selectedEntry: HistoryWallpaper? {
-        filtered.first { $0.id == selected }
-    }
-
     var body: some View {
+        let filtered = self.filtered
+        let selectedEntry = filtered.first { $0.id == selected }
         VStack(spacing: 0) {
             Group {
                 if let loadError {
-                    ContentUnavailableView("Couldn’t Open History", systemImage: "exclamationmark.triangle",
-                                           description: Text(loadError))
+                    ContentUnavailableView {
+                        Label("Couldn’t Open History", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(loadError)
+                    } actions: {
+                        Button("Try Again", systemImage: "arrow.clockwise") { revision += 1 }
+                    }
                 } else if let entries {
                     if entries.isEmpty {
                         ContentUnavailableView("No Generation History", systemImage: "clock.arrow.circlepath",
@@ -96,12 +99,12 @@ struct WallpaperHistoryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             HStack {
-                Button("Close") { dismiss() }.opacity(embedded ? 0 : 1).disabled(embedded).keyboardShortcut(.cancelAction)
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Open") {
                     if let selectedEntry {
                         onOpen(selectedEntry.composition)
-                        if !embedded { dismiss() }
+                        dismiss()
                     }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -110,17 +113,23 @@ struct WallpaperHistoryView: View {
             .padding(14)
         }
         .frame(minWidth: 600, minHeight: 380)
-        .task { await reload() }
+        .task(id: revision) { await reload() }
         .onReceive(NotificationCenter.default.publisher(for: .wallpaperHistoryChanged)) { _ in
-            Task { await reload() }
+            revision += 1
         }
     }
 
     private func reload() async {
+        loadError = nil
         do {
-            entries = try await WallpaperLibrary.shared.history()
-            loadError = nil
+            let loaded = try await WallpaperLibrary.shared.history()
+            try Task.checkCancellation()
+            entries = loaded
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
+            entries = nil
             loadError = error.localizedDescription
         }
     }

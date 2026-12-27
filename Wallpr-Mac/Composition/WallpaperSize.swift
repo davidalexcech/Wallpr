@@ -13,6 +13,17 @@ struct WallpaperSize: Codable, Equatable, Sendable {
         Self(width: max(1, width / divisor), height: max(1, height / divisor))
     }
 
+    // Round up in steps to avoid re-rendering for each pixel of a resize.
+    func previewSize(displayPixels: Double) -> Self {
+        let longest = max(width, height)
+        guard displayPixels.isFinite, displayPixels < Double(longest) else { return self }
+        let limit = max(1024, Int((max(0, displayPixels) / 256).rounded(.up)) * 256)
+        guard limit < longest else { return self }
+        let scale = Double(limit) / Double(longest)
+        return Self(width: max(1, Int((Double(width) * scale).rounded())),
+                    height: max(1, Int((Double(height) * scale).rounded())))
+    }
+
     // The device or export sees a centered crop of the same artwork.
     var canvasCrop: CGRect {
         let width = min(1, aspect / WallpaperCanvas.aspect)
@@ -54,7 +65,8 @@ enum WallpaperDevice: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .mac: "Mac"
         case .iPhone: "iPhone"
-        case .iPadPortrait, .iPadLandscape: "iPad"
+        case .iPadPortrait: "iPad Portrait"
+        case .iPadLandscape: "iPad Landscape"
         }
     }
 

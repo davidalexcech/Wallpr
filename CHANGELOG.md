@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0](docs/releases/v3.0.md) — Released
+
+- Explore ten new generators, including Cosmic Veil, Silken Current, Chromatic Whirl, Luminous Mist, Radiant Core, Optical Orbits and Fluid Chrome.
+- Refine compositions with updated canvas controls, layer editing, color and palette tools, and a Pixel overlay. Set framing and look adjustments independently for device previews, including iPad landscape.
+- Export PNG, JPEG or HEIF in device and custom sizes, with improved rendering and updated generator and editor guides.
+
 ## [2.3](docs/releases/v2.3.md) — Released
 
 - Generate Natural Scenery with seven procedural landscapes, including Yosemite River, Big Sur Sea Arches and Golden Foothills. Choose Oil Painting, Photorealistic or Simple, a time of day, and scene features. These are fictional illustrations; Photorealistic is a style name, not a guarantee of photographic realism.

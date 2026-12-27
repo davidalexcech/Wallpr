@@ -2,7 +2,7 @@ import Foundation
 
 enum LayeredPaperPattern {
     static func sample(_ input: PatternInput, _ context: PatternContext) -> PatternSample {
-        var value = context.wallpaper.stops.last!.position
+        guard var value = context.wallpaper.stops.last?.position else { return PatternSample(value: 0) }
         var shadow = 0.0, highlight = 0.0
         let phase = context.phase, detail = context.complexity
         let symmetry = context.symmetry

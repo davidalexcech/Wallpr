@@ -4,7 +4,7 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
-xcrun swiftc -O -D WALLPR_TESTING -module-cache-path "$work/module-cache" \
+xcrun swiftc -swift-version 6 -O -D WALLPR_TESTING -module-cache-path "$work/module-cache" \
     Wallpr-Mac/Composition/WallpaperComposition.swift Wallpr-Mac/Composition/WallpaperGeneration.swift \
     Wallpr-Mac/Composition/WallpaperSize.swift \
     Wallpr-Mac/Gradient/GradientWallpaper.swift \

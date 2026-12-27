@@ -4,6 +4,17 @@ import Foundation
 @main
 enum GradientGeneration {
     static func main() async throws {
+        try check(GradientColor(hex: 0x00A3FF).hexString == "#00A3FF", "HEX preserves leading zeroes")
+        try check(GradientColor(red: 0.5, green: 0, blue: 1).hexString == "#8000FF", "HEX rounds to nearest byte")
+        try checkColorConversionAndBounds()
+        let canvas = WallpaperCanvas.size
+        try check(canvas.previewSize(displayPixels: 1200) == WallpaperSize(width: 1280, height: 1280),
+                  "Retina preview rounds up to the next resolution step")
+        try check(canvas.previewSize(displayPixels: 7000) == canvas, "Zoom never exceeds native resolution")
+        let portrait = WallpaperDevice.iPhone.size.previewSize(displayPixels: 1500)
+        try check(portrait.height == 1536 && abs(portrait.aspect - WallpaperDevice.iPhone.size.aspect) < 0.001,
+                  "Portrait preview preserves the device aspect")
+
         let fixtures: [(UInt64, GradientShape)] = [(0, .radial), (1, .angular), (3, .linear)]
         for (seed, shape) in fixtures {
             let wallpaper = GradientGenerator.generate(seed: seed)
@@ -55,6 +66,16 @@ enum GradientGeneration {
         try checkDither()
         try checkLookAdjustments()
         try checkSymmetry()
+        try checkLuminousForms()
+        try checkMarbleFlow()
+        try checkSilkenCurrent()
+        try checkChromaticWhirl()
+        try checkAdaptiveGlow()
+        try checkVaporDrift()
+        try checkSpectralFlow()
+        try checkSoftHorizon()
+        try checkDarkMaterialPalettes()
+        try checkOverlays()
         try checkMagneticFieldSeam()
         try checkStarCatalogue()
         for seed in UInt64(0)..<100 {
@@ -85,6 +106,31 @@ enum GradientGeneration {
         try await WallpaperExportChecks.run()
     }
 
+    private static func checkColorConversionAndBounds() throws {
+        guard let p3 = CGColorSpace(name: CGColorSpace.displayP3),
+              let color = CGColor(colorSpace: p3, components: [0.8, 0.4, 0.2, 1]),
+              let converted = GradientColor(converting: color) else {
+            throw Failure(description: "Display P3 conversion failed")
+        }
+        try check(converted.isValid && converted.red > 0.84 && converted.green < 0.39 && converted.blue < 0.16,
+                  "P3 components are color matched before storing sRGB")
+        let sRGB = CGColor(srgbRed: 0.5, green: 0.25, blue: 1, alpha: 1)
+        try check(GradientColor(converting: sRGB)?.hexString == "#8040FF", "sRGB input retains its values")
+
+        var wallpaper = GradientGenerator.generate(seed: 55)
+        for width in [0, -1, 8193, Int.max] {
+            do {
+                _ = try GradientRenderer.image(for: wallpaper, width: width, height: 16)
+                throw Failure(description: "Accepted invalid bitmap width \(width)")
+            } catch GradientRenderer.RenderError.invalidSize {}
+        }
+        wallpaper.stops.removeAll()
+        do {
+            _ = try GradientRenderer.image(for: wallpaper, width: 16, height: 16)
+            throw Failure(description: "Accepted a missing ramp")
+        } catch GradientRenderer.RenderError.invalidArtwork {}
+    }
+
     private static func checkGrain() throws {
         let gray = GradientColor(hex: 0x808080)
         let flat = GradientWallpaper(seed: 23, stops: [
@@ -92,9 +138,10 @@ enum GradientGeneration {
         ], geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
         let quiet = try pixels(in: GradientRenderer.image(for: flat, width: 100, height: 100, adjustments: WallpaperAdjustments(grain: 0), backend: .cpu))
         let noisy = try pixels(in: GradientRenderer.image(for: flat, width: 100, height: 100, adjustments: WallpaperAdjustments(grain: 100), backend: .cpu))
-        func spread(_ data: Data) -> Int {
+        func spread(_ data: Data) throws -> Int {
             let values = stride(from: 0, to: data.count, by: 4).map { Int(data[$0]) }
-            return values.max()! - values.min()!
+            guard let hi = values.max(), let lo = values.min() else { throw Failure(description: "Missing grain pixels") }
+            return hi - lo
         }
         try check(spread(noisy) > spread(quiet) + 100, "Grain spans a visible range")
     }
@@ -115,10 +162,14 @@ enum GradientGeneration {
                 }, "Generation draws only from the selected tone")
                 var composition = WallpaperComposition(gradient: generated)
                 composition.adjustments.tone = tone
-                let next = WallpaperGeneration.result(of: .newWallpaper, from: composition, seed: seed + 1000)!
+                guard let next = WallpaperGeneration.result(of: .newWallpaper, from: composition, seed: seed + 1000) else {
+                    throw Failure(description: "Missing generated palette")
+                }
                 let expected = GradientGenerator.generate(seed: seed + 1000, excluding: colors, tone: tone)
                 try check(next.gradient == expected, "New Wallpaper uses the selected collection")
-                let recolored = WallpaperGeneration.result(of: .newColors, from: composition, seed: seed + 2000)!
+                guard let recolored = WallpaperGeneration.result(of: .newColors, from: composition, seed: seed + 2000) else {
+                    throw Failure(description: "Missing generated palette")
+                }
                 let expectedColors = GradientGenerator.recolor(generated, seed: seed + 2000, tone: tone)
                 try check(recolored.gradient == expectedColors, "New Colors uses the selected collection")
             }
@@ -152,6 +203,11 @@ enum GradientGeneration {
         }
         let browser = GradientPalette.catalog
         try check(Set(browser.map(\.id)).count == browser.count, "Browser palette identities are unique")
+        let colorful = GradientPalette.filtered(category: .colorful)
+        try check(colorful.count >= 6 && colorful.contains { $0.name == "Neon Currents" } &&
+                  colorful.allSatisfy { $0.category == .colorful && $0.colors.count >= 5 } &&
+                  !GradientPalette.filtered(category: .standard).contains { $0.name == "Neon Currents" },
+                  "Colorful has its own curated collection, including Neon Currents")
         for tone in tones {
             let browsable = GradientPalette.filtered(tone: tone)
             for swatches in GradientGenerator.palettes(for: tone) {
@@ -174,7 +230,7 @@ enum GradientGeneration {
         var manuallySelected = WallpaperComposition(gradient: GradientGenerator.generate(seed: 77))
         manuallySelected.adjustments = WallpaperAdjustments(tone: .light)
         let originalGeometry = manuallySelected.gradient.geometry
-        let chosen = GradientPalette.filtered(tone: .oled).first!
+        guard let chosen = GradientPalette.filtered(tone: .oled).first else { throw Failure(description: "Missing OLED palette") }
         GradientPalette.apply(chosen.stops(), to: &manuallySelected)
         try check(manuallySelected.gradient.stops == chosen.stops() && manuallySelected.gradient.geometry == originalGeometry &&
                   manuallySelected.adjustments.tone == .light,
@@ -441,7 +497,7 @@ enum GradientGeneration {
             for y in stride(from: 0, to: image.height, by: 9) {
                 for x in stride(from: 0, to: image.width, by: 9) {
                     let offset = y * image.bytesPerRow + x * 4
-                    if WallpaperGeneration.isSpace(id) || id == WallpaperGeneration.prismsID || id == WallpaperGeneration.natureID {
+                    if WallpaperGeneration.isSpace(id) || id == WallpaperGeneration.cosmicVeilID || id == WallpaperGeneration.silkenCurrentID || id == WallpaperGeneration.chromaticWhirlID || id == WallpaperGeneration.luminousMistID || id == "radiant-core" || id == WallpaperGeneration.prismsID || id == WallpaperGeneration.natureID {
                         try check(data[offset + 3] == 255, "\(id) keeps distant space opaque")
                     } else {
                         try check(data[offset] > 15 && data[offset + 1] > 15 && data[offset + 2] > 15,
@@ -526,12 +582,560 @@ enum GradientGeneration {
                           "Full symmetry mirrors the artwork around the canvas center")
             }
         }
-        for id in WallpaperGeneration.definitions.map(\.id).filter({ $0 != GradientGenerator.id }) {
+        for id in WallpaperGeneration.definitions.map(\.id).filter({ $0 != GradientGenerator.id && !WallpaperGeneration.usesColorOnlyControls($0) }) {
             let asymmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80, generatorID: id)
             let symmetric = try GradientRenderer.image(for: wallpaper, width: 120, height: 80,
                                                        adjustments: WallpaperAdjustments(symmetry: 100), generatorID: id)
             try check(pixels(in: asymmetric) != pixels(in: symmetric), "\(id) responds to symmetry")
         }
+    }
+
+    private static func checkLuminousForms() throws {
+        let ids = ["cosmic-veil", "silken-current", "chromatic-whirl", "molten-reflections",
+                   "crystal-planes", "luminous-mist", "pigment-burst", "radiant-core", "optical-orbits", WallpaperGeneration.vaporDriftID, WallpaperGeneration.spectralFlowID, WallpaperGeneration.fluidChromeID, WallpaperGeneration.softHorizonID]
+        let wallpaper = GradientGenerator.generate(seed: 91, selection: .linear)
+        var reversed = wallpaper
+        reversed.flipColors()
+        for id in ids {
+            func render(_ wallpaper: GradientWallpaper, _ complexity: Double) throws -> Data {
+                try pixels(in: GradientRenderer.image(for: wallpaper, width: 96, height: 96,
+                    adjustments: WallpaperAdjustments(complexity: complexity), generatorID: id))
+            }
+            let base = try render(wallpaper, 0)
+            try check(base == render(wallpaper, 0), "\(id) renders deterministically")
+            if !WallpaperGeneration.usesColorOnlyControls(id) {
+                try check(base != render(wallpaper, 100), "\(id) responds to complexity")
+            }
+            try check(base != render(reversed, 0), "\(id) uses the editable palette")
+            for seed in UInt64(0)..<12 {
+                let candidate = GradientGenerator.generate(seed: seed, selection: .linear)
+                for symmetry in [0.0, 100.0] {
+                    _ = try GradientRenderer.image(for: candidate, width: 48, height: 48,
+                        adjustments: WallpaperAdjustments(complexity: Double(seed % 2) * 100, symmetry: symmetry),
+                        generatorID: id, backend: .cpu)
+                }
+            }
+        }
+        func flare(_ detail: Double) throws -> Data {
+            try pixels(in: GradientRenderer.image(for: wallpaper, width: 160, height: 160,
+                adjustments: WallpaperAdjustments(complexity: detail),
+                generatorID: "radiant-core", backend: .cpu))
+        }
+        let soft = try flare(0), detailed = try flare(100)
+        var visiblyChanged = 0
+        for offset in stride(from: 0, to: soft.count, by: 4) {
+            if (0..<3).contains(where: { abs(Int(soft[offset + $0]) - Int(detailed[offset + $0])) >= 5 }) {
+                visiblyChanged += 1
+            }
+        }
+        try check(visiblyChanged > 160 * 160 / 20,
+                  "Radiant Core complexity visibly changes the square gradient and diagonals")
+        let first = WallpaperGeneration.patternVariation(seed: 91).z
+        let second = WallpaperGeneration.patternVariation(seed: 92).z
+        let angle = PrismaticFlarePattern.orientation(variation: first, symmetry: 0)
+        try check(angle != PrismaticFlarePattern.orientation(variation: second, symmetry: 0) &&
+                  abs(PrismaticFlarePattern.orientation(variation: first, symmetry: 0.5) - angle * 0.5) < 0.000001 &&
+                  PrismaticFlarePattern.orientation(variation: first, symmetry: 1) == 0,
+                  "Radiant Core seed rotates the structure and symmetry smoothly aligns it")
+        let diagonalPoint = PrismaticFlarePattern.starGlow(u: 0.06, v: 0.06)
+        let axialPoint = PrismaticFlarePattern.starGlow(u: 0.06 * sqrt(2), v: 0)
+        try check(diagonalPoint > axialPoint * 1.5,
+                  "Radiant Core star points toward the square gradient diagonals")
+        func positioned(_ center: GradientPoint, backend: GradientRenderer.Backend) throws -> CGImage {
+            try GradientRenderer.image(for: wallpaper, width: 120, height: 120,
+                adjustments: WallpaperAdjustments(complexity: 65, symmetry: 100), generatorID: "radiant-core",
+                radiantCenter: center, backend: backend)
+        }
+        let centeredImage = try positioned(GradientPoint(x: 0.5, y: 0.5), backend: .cpu)
+        let shiftedImage = try positioned(GradientPoint(x: 0.7, y: 0.6), backend: .cpu)
+        let centeredData = try pixels(in: centeredImage), shiftedData = try pixels(in: shiftedImage)
+        for y in stride(from: 10, to: 95, by: 13) {
+            for x in stride(from: 10, to: 90, by: 11) {
+                for channel in 0..<3 {
+                    let a = y * centeredImage.bytesPerRow + x * 4 + channel
+                    let mirror = (119 - y) * centeredImage.bytesPerRow + (119 - x) * 4 + channel
+                    let moved = (y + 12) * shiftedImage.bytesPerRow + (x + 24) * 4 + channel
+                    try check(abs(Int(centeredData[a]) - Int(centeredData[mirror])) <= 1,
+                              "Radiant Core gradient is symmetric around the star")
+                    try check(abs(Int(centeredData[a]) - Int(shiftedData[moved])) <= 1,
+                              "Moving the star translates the entire gradient without changing its shape")
+                }
+            }
+        }
+        if GradientGPU.supports("radiant-core") {
+            let metal = try pixels(in: positioned(GradientPoint(x: 0.7, y: 0.6), backend: .gpu))
+            let totalError = zip(shiftedData, metal).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+            try check(Double(totalError) / Double(metal.count) < 0.5, "Moved star has matching CPU and Metal output")
+        }
+    }
+
+    private static func checkMarbleFlow() throws {
+        let stops = [GradientStop(id: 0, color: GradientColor(hex: 0x240a37), position: 0),
+                     GradientStop(id: 1, color: GradientColor(hex: 0xf0b0ff), position: 1)]
+        let wallpaper = GradientWallpaper(seed: 91, stops: stops,
+            geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+        let image = try GradientRenderer.image(for: wallpaper, width: 256, height: 256,
+            adjustments: WallpaperAdjustments(complexity: 55), viewport: WallpaperCanvas.size,
+            generatorID: WallpaperGeneration.cosmicVeilID, backend: .cpu)
+        let data = try pixels(in: image)
+        var dark = 0, colored = 0
+        for offset in stride(from: 0, to: data.count, by: 4) {
+            if data[offset] < 12 && data[offset + 1] < 12 && data[offset + 2] < 12 { dark += 1 }
+            if data[offset] > 45 && Int(data[offset + 2]) > Int(data[offset + 1]) + 8 { colored += 1 }
+        }
+        try check(dark > 256 * 256 / 8, "Marbled field preserves dark negative space")
+        try check(colored > 256 * 256 / 20, "Marbled field retains visible palette-colored pigment")
+        let variation = WallpaperGeneration.patternVariation(seed: wallpaper.seed)
+        let free = MarbleFlowPattern.vortices(variation: variation, symmetry: 0)
+        let balanced = MarbleFlowPattern.vortices(variation: variation, symmetry: 1)
+        try check(free != balanced && balanced[0].x < 0 && balanced[1].x > 0,
+                  "Symmetry changes the underlying flow rather than folding coordinates")
+        let symmetrical = try GradientRenderer.image(for: wallpaper, width: 256, height: 256,
+            adjustments: WallpaperAdjustments(complexity: 55, symmetry: 100), viewport: WallpaperCanvas.size,
+            generatorID: WallpaperGeneration.cosmicVeilID, backend: .cpu)
+        let balancedPixels = try pixels(in: symmetrical)
+        var different = 0
+        for y in 0..<256 {
+            for x in 0..<128 {
+                let a = y * symmetrical.bytesPerRow + x * 4
+                let b = y * symmetrical.bytesPerRow + (255 - x) * 4
+                if abs(Int(balancedPixels[a]) - Int(balancedPixels[b])) > 8 { different += 1 }
+            }
+        }
+        try check(different > 256 * 128 / 12, "Full symmetry preserves independently evolving halves")
+    }
+
+    private static func checkSilkenCurrent() throws {
+        let wallpaper = GradientWallpaper(seed: 91, stops: [
+            GradientStop(id: 0, color: GradientColor(hex: 0x020914), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0x1265b8), position: 0.55),
+            GradientStop(id: 2, color: GradientColor(hex: 0xc7e9ff), position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+        func image(_ look: WallpaperAdjustments, framing: ArtworkTransform = ArtworkTransform()) throws -> CGImage {
+            try GradientRenderer.image(for: wallpaper, width: 144, height: 144, framing: framing,
+                adjustments: look, viewport: WallpaperCanvas.size,
+                generatorID: WallpaperGeneration.silkenCurrentID, backend: .cpu)
+        }
+        let base = try pixels(in: image(WallpaperAdjustments(complexity: 45)))
+        let detail = try pixels(in: image(WallpaperAdjustments(complexity: 100)))
+        let symmetry = try image(WallpaperAdjustments(complexity: 45, symmetry: 100))
+        let symmetryPixels = try pixels(in: symmetry)
+        try check(base != detail && base != symmetryPixels, "Folds respond to complexity and symmetry")
+        try check(base != pixels(in: image(WallpaperAdjustments(grain: 65, complexity: 45))), "Folds respond to grain")
+        try check(base != pixels(in: image(WallpaperAdjustments(complexity: 45, blur: 60))), "Folds respond to blur")
+        try check(base != pixels(in: image(WallpaperAdjustments(complexity: 45), framing: ArtworkTransform(rotation: 35))), "Folds respond to rotation")
+        let grey = try pixels(in: image(WallpaperAdjustments(saturation: -100, complexity: 45)))
+        for offset in stride(from: 0, to: grey.count, by: 4) {
+            try check(abs(Int(grey[offset]) - Int(grey[offset + 1])) <= 1 &&
+                      abs(Int(grey[offset]) - Int(grey[offset + 2])) <= 1,
+                      "Minimum saturation produces neutral folds")
+        }
+        var differences = 0
+        for y in 0..<144 {
+            for x in 0..<72 {
+                let a = y * symmetry.bytesPerRow + x * 4
+                let b = y * symmetry.bytesPerRow + (143 - x) * 4
+                if abs(Int(symmetryPixels[a + 2]) - Int(symmetryPixels[b + 2])) > 5 { differences += 1 }
+            }
+        }
+        try check(differences > 144 * 72 / 20, "Symmetry balances fold geometry without mirroring pixels")
+    }
+
+    private static func checkChromaticWhirl() throws {
+        let colors: [UInt32] = [0x100025, 0x1829b7, 0x02cafa, 0xe810c9, 0xff2444, 0xffc45b]
+        let wallpaper = GradientWallpaper(seed: 91, stops: colors.enumerated().map {
+            GradientStop(id: $0.offset, color: GradientColor(hex: $0.element),
+                         position: Double($0.offset) / Double(colors.count - 1))
+        }, geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+        func image(_ look: WallpaperAdjustments, framing: ArtworkTransform = ArtworkTransform()) throws -> CGImage {
+            try GradientRenderer.image(for: wallpaper, width: 192, height: 192, framing: framing,
+                adjustments: look, viewport: WallpaperCanvas.size,
+                generatorID: WallpaperGeneration.chromaticWhirlID, backend: .cpu)
+        }
+        let base = try pixels(in: image(WallpaperAdjustments(complexity: 45)))
+        let detail = try pixels(in: image(WallpaperAdjustments(complexity: 100)))
+        let symmetrical = try image(WallpaperAdjustments(complexity: 45, symmetry: 100))
+        let symmetryPixels = try pixels(in: symmetrical)
+        try check(base != detail && base != symmetryPixels, "Liquid forms respond to complexity and symmetry")
+        try check(base != pixels(in: image(WallpaperAdjustments(grain: 65, complexity: 45))), "Liquid forms respond to grain")
+        try check(base != pixels(in: image(WallpaperAdjustments(complexity: 45, blur: 60))), "Liquid forms respond to blur")
+        try check(base != pixels(in: image(WallpaperAdjustments(complexity: 45), framing: ArtworkTransform(rotation: 35))), "Liquid forms respond to rotation")
+        let grey = try pixels(in: image(WallpaperAdjustments(saturation: -100, complexity: 45)))
+        for offset in stride(from: 0, to: grey.count, by: 4) {
+            try check(abs(Int(grey[offset]) - Int(grey[offset + 1])) <= 1 &&
+                      abs(Int(grey[offset]) - Int(grey[offset + 2])) <= 1,
+                      "Minimum saturation produces neutral liquid")
+        }
+        var blue = 0, red = 0, different = 0
+        for y in 0..<192 {
+            for x in 0..<192 {
+                let a = y * symmetrical.bytesPerRow + x * 4
+                let r = Int(base[a]), g = Int(base[a + 1]), b = Int(base[a + 2])
+                if b > r + 30 && b > g + 10 { blue += 1 }
+                if r > b + 30 && r > g + 10 { red += 1 }
+                if x < 96 {
+                    let opposite = y * symmetrical.bytesPerRow + (191 - x) * 4
+                    if abs(Int(symmetryPixels[a]) - Int(symmetryPixels[opposite])) > 8 { different += 1 }
+                }
+            }
+        }
+        try check(blue > 100 && red > 100, "Editable palette produces multiple distinct colors")
+        try check(different > 192 * 96 / 12, "Symmetric liquid evolves independently on both sides")
+    }
+
+    private static func checkAdaptiveGlow() throws {
+        let wallpaper = GradientWallpaper(seed: 91, stops: [
+            GradientStop(id: 0, color: GradientColor(hex: 0x000000), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0x0349ff), position: 0.45),
+            GradientStop(id: 2, color: GradientColor(hex: 0xf3f6ff), position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+        let landscape = WallpaperSize(width: 3, height: 2)
+        let portrait = WallpaperSize(width: 2, height: 3)
+        func image(_ look: WallpaperAdjustments, shape: WallpaperSize) throws -> CGImage {
+            try GradientRenderer.image(for: wallpaper, width: 150, height: 150,
+                adjustments: look, viewport: WallpaperSize(width: 150, height: 150),
+                shapeViewport: shape, generatorID: WallpaperGeneration.luminousMistID, backend: .cpu)
+        }
+        let baseline = try pixels(in: image(WallpaperAdjustments(), shape: landscape))
+        let ignored = WallpaperAdjustments(saturation: -100, grain: 90, complexity: 100, blur: 80, symmetry: 100)
+        try check(baseline == pixels(in: image(ignored, shape: landscape)),
+                  "Hidden look settings do not alter the color-only design")
+        try check(baseline != pixels(in: image(WallpaperAdjustments(), shape: portrait)),
+                  "Glow shape adapts to target aspect")
+        func glass(_ look: WallpaperAdjustments, shape: WallpaperSize) throws -> Data {
+            try pixels(in: GradientRenderer.image(for: wallpaper, width: 150, height: 150,
+                adjustments: look, viewport: WallpaperSize(width: 150, height: 150),
+                shapeViewport: shape, generatorID: WallpaperGeneration.opticalOrbitsID, backend: .cpu))
+        }
+        let glassLandscape = try glass(WallpaperAdjustments(), shape: landscape)
+        try check(glassLandscape == glass(ignored, shape: landscape),
+                  "Hidden look settings do not alter the glass discs")
+        try check(glassLandscape != glass(WallpaperAdjustments(), shape: portrait),
+                  "Glass discs adapt their arrangement to screen orientation")
+        for device in [WallpaperDevice.mac, .iPhone, .iPadPortrait, .iPadLandscape] {
+            let size = device.size
+            let render = try GradientRenderer.image(for: wallpaper, width: 120, height: 120,
+                viewport: size, generatorID: WallpaperGeneration.luminousMistID, backend: .cpu)
+            let data = try pixels(in: render)
+            for (x, y) in [(0, 60), (119, 60), (60, 0), (60, 119)] {
+                let edge = y * render.bytesPerRow + x * 4
+                try check(data[edge] <= 5 && data[edge + 1] <= 5 && data[edge + 2] <= 5,
+                          "\(device.name) keeps the entire glow inside its viewport")
+            }
+            if device == .mac || device == .iPhone {
+                for y in [0, 3, 7] {
+                    for x in [45, 60, 75] {
+                        let offset = y * render.bytesPerRow + x * 4
+                        try check(data[offset] <= 3 && data[offset + 1] <= 3 && data[offset + 2] <= 3,
+                                  "\(device.name) keeps its top camera area dark")
+                    }
+                }
+            }
+            let center = 75 * render.bytesPerRow + 60 * 4
+            try check(data[center] > 35 || data[center + 1] > 35 || data[center + 2] > 35,
+                      "\(device.name) retains its illuminated center")
+            if device == .iPadPortrait || device == .iPadLandscape {
+                let xEdge = 60 * render.bytesPerRow + 10 * 4
+                let yEdge = 10 * render.bytesPerRow + 60 * 4
+                let longSide = device == .iPadPortrait ? xEdge : yEdge
+                let shortSide = device == .iPadPortrait ? yEdge : xEdge
+                try check(Int(data[shortSide + 2]) > Int(data[longSide + 2]) + 5,
+                          "\(device.name) fills toward the short sides and leaves wider long-side margins")
+            }
+            for y in stride(from: 4, to: 116, by: 13) {
+                for x in stride(from: 4, to: 60, by: 11) {
+                    for channel in 0..<3 {
+                        let pixel = y * render.bytesPerRow + x * 4 + channel
+                        let opposite = y * render.bytesPerRow + (119 - x) * 4 + channel
+                        try check(abs(Int(data[pixel]) - Int(data[opposite])) <= 1,
+                                  "\(device.name) keeps the glow horizontally symmetric")
+                        if device == .iPadPortrait || device == .iPadLandscape {
+                            let vertical = (119 - y) * render.bytesPerRow + x * 4 + channel
+                            try check(abs(Int(data[pixel]) - Int(data[vertical])) <= 1,
+                                      "\(device.name) keeps the glow vertically symmetric")
+                        }
+                    }
+                }
+            }
+        }
+        let phone = try GradientRenderer.image(for: wallpaper, width: 120, height: 120,
+            viewport: WallpaperDevice.iPhone.size, generatorID: WallpaperGeneration.luminousMistID, backend: .cpu)
+        let phoneData = try pixels(in: phone)
+        for y in [46, 55, 64] {
+            for x in [45, 59, 74] {
+                for channel in 0..<3 {
+                    let upper = y * phone.bytesPerRow + x * 4 + channel
+                    let lower = (148 - y) * phone.bytesPerRow + x * 4 + channel
+                    try check(abs(Int(phoneData[upper]) - Int(phoneData[lower])) <= 5,
+                              "Phone glow retains its complete symmetric falloff around its lowered center")
+                }
+            }
+        }
+        let canvas = try GradientRenderer.image(for: wallpaper, width: 120, height: 120,
+            viewport: WallpaperCanvas.size, generatorID: WallpaperGeneration.luminousMistID, backend: .cpu)
+        let canvasData = try pixels(in: canvas)
+        for y in stride(from: 4, to: 116, by: 13) {
+            for x in stride(from: 4, to: 116, by: 11) {
+                for channel in 0..<3 {
+                    let pixel = y * canvas.bytesPerRow + x * 4 + channel
+                    let transposed = x * canvas.bytesPerRow + y * 4 + channel
+                    let opposite = (119 - y) * canvas.bytesPerRow + (119 - x) * 4 + channel
+                    try check(abs(Int(canvasData[pixel]) - Int(canvasData[transposed])) <= 1 &&
+                              abs(Int(canvasData[pixel]) - Int(canvasData[opposite])) <= 1,
+                              "Square canvas glow is symmetric in all directions")
+                }
+            }
+        }
+        var recolored = wallpaper
+        recolored.stops[1].color = GradientColor(hex: 0x08d510)
+        let green = try GradientRenderer.image(for: recolored, width: 150, height: 150,
+            viewport: WallpaperSize(width: 150, height: 150), shapeViewport: landscape,
+            generatorID: WallpaperGeneration.luminousMistID, backend: .cpu)
+        try check(baseline != pixels(in: green), "Glow uses the editable palette")
+        let preview = try GradientRenderer.image(for: wallpaper, width: 150, height: 100,
+            viewport: landscape, generatorID: WallpaperGeneration.luminousMistID, backend: .cpu)
+        let previewData = try pixels(in: preview)
+        let square = try image(WallpaperAdjustments(), shape: landscape)
+        let squareData = try pixels(in: square)
+        for y in stride(from: 4, to: 96, by: 13) {
+            for x in stride(from: 4, to: 146, by: 17) {
+                for channel in 0..<3 {
+                    let a = y * preview.bytesPerRow + x * 4 + channel
+                    let b = (y + 25) * square.bytesPerRow + x * 4 + channel
+                    try check(abs(Int(previewData[a]) - Int(squareData[b])) <= 1,
+                              "Device preview matches the center crop of its square export")
+                }
+            }
+        }
+    }
+
+    private static func checkVaporDrift() throws {
+        let wallpaper = GradientWallpaper(seed: 91, stops: [
+            GradientStop(id: 0, color: GradientColor(hex: 0x080018), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0x682693), position: 0.5),
+            GradientStop(id: 2, color: GradientColor(hex: 0xffc0ed), position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+        func render(_ look: WallpaperAdjustments) throws -> CGImage {
+            try GradientRenderer.image(for: wallpaper, width: 160, height: 160, adjustments: look,
+                                       generatorID: WallpaperGeneration.vaporDriftID, backend: .cpu)
+        }
+        let normal = try render(WallpaperAdjustments(complexity: 0))
+        let detail = try render(WallpaperAdjustments(complexity: 100))
+        let balanced = try render(WallpaperAdjustments(complexity: 0, symmetry: 100))
+        let base = try pixels(in: normal), detailed = try pixels(in: detail), symmetrical = try pixels(in: balanced)
+        try check(base != detailed && base != symmetrical, "Cloud detail and symmetry both change the field")
+        var top = 0, bottom = 0, horizontalDifferences = 0
+        for x in 0..<160 {
+            for channel in 0..<3 {
+                top += Int(base[20 * normal.bytesPerRow + x * 4 + channel])
+                bottom += Int(base[140 * normal.bytesPerRow + x * 4 + channel])
+            }
+        }
+        for y in 20..<140 {
+            for x in 2..<158 {
+                let offset = y * normal.bytesPerRow + x * 4
+                if abs(Int(base[offset]) - Int(base[offset + 8])) > 2 { horizontalDifferences += 1 }
+            }
+        }
+        try check(top > bottom * 2 && horizontalDifferences > 500,
+                  "Clouds retain a bright upper area, darker lower area, and visible wisps")
+        try check(try pixels(in: render(WallpaperAdjustments(complexity: 0))) == base,
+                  "Clouds are deterministic for the same seed")
+    }
+
+    private static func checkSpectralFlow() throws {
+        let wallpaper = GradientWallpaper(seed: 91, stops: [
+            GradientStop(id: 0, color: GradientColor(hex: 0x042D88), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0x00BFE4), position: 0.5),
+            GradientStop(id: 2, color: GradientColor(hex: 0xD5F9FF), position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+        func render(_ look: WallpaperAdjustments, framing: ArtworkTransform = ArtworkTransform()) throws -> Data {
+            try pixels(in: GradientRenderer.image(for: wallpaper, width: 128, height: 128,
+                framing: framing, adjustments: look, generatorID: WallpaperGeneration.spectralFlowID, backend: .cpu))
+        }
+        let base = try render(WallpaperAdjustments())
+        for (name, look) in [("Complexity", WallpaperAdjustments(complexity: 100)),
+                             ("Symmetry", WallpaperAdjustments(symmetry: 100))] {
+            let modified = try render(look)
+            var changed = 0
+            for offset in stride(from: 0, to: base.count, by: 4) {
+                if (0..<3).contains(where: { abs(Int(base[offset + $0]) - Int(modified[offset + $0])) >= 4 }) { changed += 1 }
+            }
+            try check(changed > 128 * 128 / 50, "\(name) visibly changes the curved flow")
+        }
+        try check(base != render(WallpaperAdjustments(saturation: -100)) &&
+                  base != render(WallpaperAdjustments(grain: 50)) &&
+                  base != render(WallpaperAdjustments(blur: 30)) &&
+                  base != render(WallpaperAdjustments(), framing: ArtworkTransform(rotation: 35)),
+                  "Shared color, grain, blur and rotation controls affect the curved flow")
+        let repeated = try render(WallpaperAdjustments())
+        try check(repeated == base, "Curved flow remains deterministic")
+        let alternate = GradientWallpaper(seed: 123, stops: wallpaper.stops, geometry: wallpaper.geometry)
+        let varied = try pixels(in: GradientRenderer.image(for: alternate, width: 128, height: 128,
+            adjustments: WallpaperAdjustments(complexity: 55), generatorID: WallpaperGeneration.spectralFlowID, backend: .cpu))
+        let original = try render(WallpaperAdjustments(complexity: 55))
+        var variedPixels = 0
+        for offset in stride(from: 0, to: original.count, by: 4) {
+            if (0..<3).contains(where: { abs(Int(original[offset + $0]) - Int(varied[offset + $0])) >= 8 }) { variedPixels += 1 }
+        }
+        try check(variedPixels > 128 * 128 / 5,
+                  "New variations change the glass field and its underlying colors across the canvas")
+        if GradientGPU.supports(WallpaperGeneration.spectralFlowID) {
+            for seed: UInt64 in [9, 91, 123] {
+                let sample = GradientWallpaper(seed: seed, stops: wallpaper.stops, geometry: wallpaper.geometry)
+                for look in [WallpaperAdjustments(), WallpaperAdjustments(complexity: 100, symmetry: 100)] {
+                    func output(_ backend: GradientRenderer.Backend) throws -> Data {
+                        try pixels(in: GradientRenderer.image(for: sample, width: 96, height: 96,
+                            adjustments: look, generatorID: WallpaperGeneration.spectralFlowID, backend: backend))
+                    }
+                    let cpu = try output(.cpu), gpu = try output(.gpu)
+                    let error = zip(cpu, gpu).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+                    try check(Double(error) / Double(cpu.count) < 0.1,
+                              "Glass ripples match between CPU and Metal at slider extremes")
+                }
+            }
+        }
+    }
+
+    private static func checkSoftHorizon() throws {
+        let wallpaper = GradientWallpaper(seed: 91, stops: [
+            GradientStop(id: 0, color: GradientColor(hex: 0x080451), position: 0),
+            GradientStop(id: 1, color: GradientColor(hex: 0x302bd2), position: 0.5),
+            GradientStop(id: 2, color: GradientColor(hex: 0xe6bfff), position: 1),
+        ], geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+        let size = WallpaperSize(width: 200, height: 120)
+        func render(_ look: WallpaperAdjustments, _ seed: UInt64) throws -> CGImage {
+            let design = GradientWallpaper(seed: seed, stops: wallpaper.stops, geometry: wallpaper.geometry)
+            return try GradientRenderer.image(for: design, width: size.width, height: size.height,
+                adjustments: look, viewport: size, generatorID: WallpaperGeneration.softHorizonID, backend: .cpu)
+        }
+        let normal = try render(WallpaperAdjustments(complexity: 40), 91)
+        let data = try pixels(in: normal)
+        let differentSeed = try pixels(in: render(WallpaperAdjustments(complexity: 40), 92))
+        try check(data != differentSeed, "Soft Horizon varies its cloud contours by seed")
+        let balanced = try render(WallpaperAdjustments(complexity: 40, symmetry: 100), 91)
+        let symmetric = try pixels(in: balanced)
+        for y in stride(from: 5, to: size.height - 5, by: 11) {
+            for x in stride(from: 4, to: size.width / 2, by: 9) {
+                for channel in 0..<3 {
+                    let left = y * balanced.bytesPerRow + x * 4 + channel
+                    let right = y * balanced.bytesPerRow + (size.width - 1 - x) * 4 + channel
+                    try check(abs(Int(symmetric[left]) - Int(symmetric[right])) <= 1,
+                              "Soft Horizon balances smoothly across its center")
+                }
+            }
+        }
+        for y in 1..<size.height {
+            for x in 1..<size.width {
+                let offset = y * normal.bytesPerRow + x * 4
+                for channel in 0..<3 {
+                    let here = Int(data[offset + channel])
+                    try check(abs(here - Int(data[offset + channel - 4])) <= 8 &&
+                              abs(here - Int(data[offset + channel - normal.bytesPerRow])) <= 8,
+                              "Soft Horizon has no sharp contours")
+                }
+            }
+        }
+    }
+
+    private static func checkDarkMaterialPalettes() throws {
+        let palettes = GradientPalette.catalog.filter { $0.tone == .dark || $0.tone == .oled }
+        try check(!palettes.isEmpty, "Dark palettes are present")
+        for palette in palettes {
+            let wallpaper = GradientWallpaper(seed: 91, stops: palette.stops(),
+                geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+            for id in [WallpaperGeneration.silkenCurrentID, WallpaperGeneration.chromaticWhirlID, WallpaperGeneration.vaporDriftID, WallpaperGeneration.spectralFlowID, WallpaperGeneration.fluidChromeID, WallpaperGeneration.softHorizonID] {
+                let image = try GradientRenderer.image(for: wallpaper, width: 72, height: 72,
+                    adjustments: WallpaperAdjustments(complexity: 55), viewport: WallpaperCanvas.size,
+                    generatorID: id, backend: .cpu)
+                let data = try pixels(in: image)
+                var dark = 0, lit = 0, minimum = 255, maximum = 0
+                for offset in stride(from: 0, to: data.count, by: 4) {
+                    let peak = Int(max(data[offset], data[offset + 1], data[offset + 2]))
+                    minimum = min(minimum, peak); maximum = max(maximum, peak)
+                    if peak < 8 { dark += 1 }
+                    if peak > 40 { lit += 1 }
+                }
+                try check(lit > 50 && maximum - minimum > 30,
+                          "\(palette.name) retains visible material detail in \(id)")
+                if id == WallpaperGeneration.silkenCurrentID {
+                    try check(dark > 10, "\(palette.name) retains dark space around folds")
+                }
+            }
+        }
+    }
+
+    private static func checkOverlays() throws {
+        let wallpaper = GradientGenerator.generate(seed: 812, selection: .linear)
+        for definition in WallpaperGeneration.definitions {
+            try check(WallpaperGeneration.supportsPixelOverlay(definition.id), "Pixel is available for \(definition.id)")
+        }
+        var legacy = WallpaperAdjustments()
+        legacy.glassPanes = 24
+        let encodedLegacy = try JSONEncoder().encode(legacy)
+        let decodedLegacy = try JSONDecoder().decode(WallpaperAdjustments.self, from: encodedLegacy)
+        try check(decodedLegacy.overlay == .glassPanes && decodedLegacy.glassPanes == 24,
+                  "Saved glass settings without new keys keep working")
+        var pixel = decodedLegacy
+        pixel.selectOverlay(.pixel)
+        pixel.pixelIntensity = 100
+        let decoded = try JSONDecoder().decode(WallpaperAdjustments.self, from: JSONEncoder().encode(pixel))
+        try check(decoded == pixel && decoded.overlay == .pixel, "Overlay choice and intensity survive a round trip")
+        func image(_ look: WallpaperAdjustments) throws -> CGImage {
+            try GradientRenderer.image(for: wallpaper, width: 512, height: 512,
+                adjustments: look, viewport: WallpaperCanvas.size, backend: .cpu)
+        }
+        var off = pixel
+        off.selectOverlay(.off)
+        var zero = pixel
+        zero.pixelIntensity = 0
+        let base = try pixels(in: image(off))
+        try check(base == pixels(in: image(zero)), "Zero pixel intensity leaves the artwork unchanged")
+        let textured = try pixels(in: image(pixel))
+        try check(base != textured, "Pixel adds visible fine texture")
+        for definition in WallpaperGeneration.definitions {
+            let plainImage = try GradientRenderer.image(for: wallpaper, width: 256, height: 256,
+                adjustments: off, viewport: WallpaperCanvas.size, generatorID: definition.id)
+            let pixelImage = try GradientRenderer.image(for: wallpaper, width: 256, height: 256,
+                adjustments: pixel, viewport: WallpaperCanvas.size, generatorID: definition.id)
+            try check(pixels(in: plainImage) != pixels(in: pixelImage),
+                      "Pixel affects \(definition.id)")
+        }
+        var noGlass = pixel
+        noGlass.glassPanes = 0
+        try check(textured == pixels(in: image(noGlass)), "Pixel and glass are mutually exclusive")
+        var blurred = pixel
+        blurred.blur = 25
+        var blurredOff = blurred
+        blurredOff.selectOverlay(.off)
+        try check(pixels(in: image(blurred)) != pixels(in: image(blurredOff)),
+                  "Pixel remains visible after blur")
+        func flat(_ color: UInt32, _ look: WallpaperAdjustments, size: Int = 512) throws -> Data {
+            let solid = GradientWallpaper(seed: 812, stops: [
+                GradientStop(id: 0, color: GradientColor(hex: color), position: 0),
+                GradientStop(id: 1, color: GradientColor(hex: color), position: 1),
+            ], geometry: .linear(start: GradientPoint(x: 0, y: 0), end: GradientPoint(x: 1, y: 1)))
+            let rendered = try GradientRenderer.image(for: solid, width: size, height: size,
+                adjustments: look, viewport: WallpaperCanvas.size, backend: .cpu)
+            return try pixels(in: rendered)
+        }
+        func difference(_ a: Data, _ b: Data) -> Double {
+            Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(a.count)
+        }
+        let blackBase = try flat(0x000000, off)
+        let blackPixel = try flat(0x000000, pixel)
+        let darkDifference = difference(try flat(0x050a12, off), try flat(0x050a12, pixel))
+        let midDifference = difference(try flat(0x245082, off), try flat(0x245082, pixel))
+        let lightDifference = difference(try flat(0xb0d7fa, off), try flat(0xb0d7fa, pixel))
+        try check(blackBase == blackPixel, "Pixel preserves black OLED areas")
+        try check(darkDifference < 0.1 && midDifference > darkDifference + 0.1 && lightDifference > midDifference,
+                  "Pixel texture responds to the brightness of its underlying color")
+        let bluePixels = try flat(0x245082, pixel)
+        for offset in stride(from: 0, to: bluePixels.count, by: 4) {
+            try check(bluePixels[offset + 2] > bluePixels[offset], "Pixel retains the color of blue surfaces")
+        }
+        try check(try flat(0xb0d7fa, off, size: 128) == flat(0xb0d7fa, pixel, size: 128),
+                  "Unresolvable thumbnail texture fades without aliasing")
     }
 
     private static func checkLookAdjustments() throws {
@@ -544,6 +1148,11 @@ enum GradientGeneration {
         let vivid = GradientRenderer.adjusted(color, saturation: 100)
         try check(vivid.z > color.blue && vivid.x < color.red && (0...1).contains(vivid.x) &&
                   (0...1).contains(vivid.y) && (0...1).contains(vivid.z), "Maximum color increases saturation without clipping")
+        for value in [0.07, 0.23, 0.5, 0.77] {
+            let neutral = GradientRenderer.adjusted(GradientColor(red: value, green: value, blue: value), saturation: 100)
+            try check(abs(neutral.x - value) < 0.000001 && abs(neutral.y - value) < 0.000001 && abs(neutral.z - value) < 0.000001,
+                      "Saturation does not amplify rounding noise in neutral colors")
+        }
     }
 
     private static func checkRampContinuity() throws {
@@ -678,6 +1287,8 @@ enum GradientGeneration {
         )
         let image = try GradientRenderer.image(for: wallpaper, width: 256, height: 64)
         let data = try pixels(in: image)
+        let repeated = try GradientRenderer.image(for: wallpaper, width: 256, height: 64)
+        try check(data == pixels(in: repeated), "Fixed-seed dither is reproducible")
         let levels = (0..<64).map { Int(data[$0 * image.bytesPerRow + 128 * 4]) }
         try check(Set(levels) == [24, 25], "Dithering blends the two nearest 8-bit levels")
         let average = Double(levels.reduce(0, +)) / Double(levels.count)
@@ -696,4 +1307,10 @@ enum GradientGeneration {
     private struct Failure: Error, CustomStringConvertible {
         let description: String
     }
+}
+
+func removeTestDirectory(_ url: URL) {
+    do { try FileManager.default.removeItem(at: url) }
+    catch CocoaError.fileNoSuchFile { return }
+    catch { print("Test cleanup failed for \(url.lastPathComponent): \(error)") }
 }

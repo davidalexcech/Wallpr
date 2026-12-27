@@ -1,20 +1,32 @@
 import Foundation
 
+enum PaletteCategory: String, CaseIterable {
+    case standard = "Default", colorful = "Colorful", dark = "Dark", light = "Light", oled = "OLED"
+}
+
 struct GradientPalette: Identifiable {
     let id: Int
     let name: String
     let colors: [GradientColor]
     let swatches: [UInt32]
     let tone: WallpaperTone
+    let category: PaletteCategory
     private let searchText: String
 
-    private init(_ id: Int, _ name: String, _ swatches: [UInt32], tone: WallpaperTone = .default) {
+    private init(_ id: Int, _ name: String, _ swatches: [UInt32], tone: WallpaperTone = .default, category: PaletteCategory? = nil) {
         self.id = id
         self.name = name
         self.tone = tone
+        let toneCategory: PaletteCategory = switch tone {
+        case .default: .standard
+        case .dark: .dark
+        case .light: .light
+        case .oled: .oled
+        }
+        self.category = category ?? toneCategory
         self.swatches = swatches
         colors = swatches.map(GradientColor.init(hex:))
-        searchText = ([name, tone.title] + swatches.map(Self.colorKeyword)).joined(separator: " ")
+        searchText = ([name, tone.title, self.category.rawValue] + swatches.map(Self.colorKeyword)).joined(separator: " ")
     }
 
     func stops() -> [GradientStop] {
@@ -25,6 +37,14 @@ struct GradientPalette: Identifiable {
 
     // One authored collection supplies both the browser and random generation.
     static let catalog: [Self] = [
+        // Colorful collection
+        .init(1100, "Neon Currents", [0x050520, 0x0828B3, 0x00C8F6, 0x7226DB, 0xFD14C2, 0xFF3B24, 0xFFD065], category: .colorful),
+        .init(1101, "Prismatic Tide", [0x080D3A, 0x1745D4, 0x05BFE5, 0x32E5C5, 0xB3F77C, 0xFFDF71], category: .colorful),
+        .init(1102, "Electric Hibiscus", [0x1B073C, 0x5D1BC5, 0xC527D9, 0xFF397E, 0xFF8452, 0xFFD287], category: .colorful),
+        .init(1103, "Solar Arcade", [0x10134C, 0x2F37C3, 0x9560E9, 0xF35FAE, 0xFF7850, 0xFFC64F], category: .colorful),
+        .init(1104, "Iridescent Harbor", [0x081C3C, 0x0B65A9, 0x11C6CD, 0x70DFBA, 0xD5D889, 0xF69A75], category: .colorful),
+        .init(1105, "Ultraviolet Pulse", [0x080D31, 0x163DAF, 0x3E87F0, 0xA146E1, 0xED3BAC, 0xFF758A], category: .colorful),
+        .init(1106, "Tropical Spectrum", [0x102552, 0x145EC4, 0x27B6DC, 0x55D7AD, 0xDFE06B, 0xFFAD57, 0xF16679], category: .colorful),
         // Default collection
         .init(1000, "Quiet Orchard", [0x182350, 0x6B61BB, 0xB6A6F0], tone: .default),
         .init(1001, "Velvet Reverie", [0x142143, 0x346CB1, 0x85D5EE], tone: .default),
@@ -208,11 +228,11 @@ struct GradientPalette: Identifiable {
         .init(4033, "Restless Starlight", [0x000000, 0x000000, 0x251022, 0x662C5C, 0xA85185, 0xD4887A], tone: .oled),
     ]
 
-    static func filtered(search: String = "", tone: WallpaperTone? = nil, colorCount: Int = 0) -> [Self] {
+    static func filtered(search: String = "", tone: WallpaperTone? = nil, colorCount: Int = 0, category: PaletteCategory? = nil) -> [Self] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         return catalog.filter { palette in
-            (tone == nil || palette.tone == tone) &&
+            (tone == nil || palette.tone == tone) && (category == nil || palette.category == category) &&
             words.allSatisfy { palette.searchText.localizedCaseInsensitiveContains($0) } &&
             (colorCount == 0 || (colorCount == 5 ? palette.colors.count >= 5 : palette.colors.count == colorCount))
         }
