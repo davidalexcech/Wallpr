@@ -1,6 +1,6 @@
 cask "wallpr" do
-  version "2.3"
-  sha256 "0d881885baf6dac6f9b566a5de3e086528857223fa1bd09f8e8437fbd77c98ec"
+  version "3.0"
+  sha256 "c4e68e334510557abfaf47f0f9d89f511ffca67e2d27d10f2f7f59d5a91ea6de"
 
   url "https://github.com/davidalexcech/Wallpr/releases/download/v#{version}/Wallpr-#{version}-macOS-arm64.dmg"
   name "Wallpr"
